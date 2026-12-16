@@ -19,7 +19,7 @@ command -v docker >/dev/null || { echo "docker is required" >&2; exit 1; }
 
 mkdir -p "$ROOT/dist"
 
-docker build -q --build-arg "DEBIAN_IMAGE=$DEBIAN_IMAGE" -t "$BUILDER_TAG" \
+docker build -q --pull --build-arg "DEBIAN_IMAGE=$DEBIAN_IMAGE" -t "$BUILDER_TAG" \
 	-f "$HERE/Dockerfile.build" "$HERE" >/dev/null
 
 run_make() {

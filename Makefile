@@ -23,7 +23,7 @@ vocoder:
 	./vocoder-helper/build.sh build
 
 image: ui edge probe vocoder
-	VERSION=$(VERSION) ./image/build.sh
+	DMR_VERSION=$(patsubst v%,%,$(VERSION)) ./image/build.sh
 
 test:
 	$(GO) vet ./...

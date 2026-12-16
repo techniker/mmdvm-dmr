@@ -59,7 +59,7 @@ if [ -z "$ADMIN_PASSWORD" ]; then
 fi
 
 echo "==> Tools container"
-docker build -q --build-arg "DEBIAN_IMAGE=$DEBIAN_IMAGE" -t "$TOOLS_TAG" "$HERE/docker" >/dev/null
+docker build -q --pull --build-arg "DEBIAN_IMAGE=$DEBIAN_IMAGE" -t "$TOOLS_TAG" "$HERE/docker" >/dev/null
 
 # Hash the password inside the container (yescrypt, the trixie default) and
 # hand only the hash to the build, so the clear text never appears in the
