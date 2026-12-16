@@ -1,0 +1,67 @@
+# syntax=docker/dockerfile:1.7
+# dmr-hub container image.
+#
+# Build from the repository root (the build context must be the repo):
+#   docker build -f deploy/Dockerfile.hub -t dmr-hub .
+# Prerequisite: dist/dmr-vocoder-armhf (vocoder-helper/build.sh).
+
+ARG GO_VERSION=1.24
+ARG NODE_VERSION=22
+ARG DEBIAN_IMAGE=debian:trixie-slim
+
+# ---------------------------------------------------------------- web UI
+FROM node:${NODE_VERSION}-slim AS ui
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY web/ ./
+RUN npx vite build
+
+# ---------------------------------------------------------------- Go
+FROM golang:${GO_VERSION}-bookworm AS build
+WORKDIR /src
+COPY go.mod go.sum* ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+COPY . .
+# The UI bundle is embedded into the binary from web/dist.
+COPY --from=ui /src/web/dist ./web/dist
+ARG VERSION=dev
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=linux go build -trimpath \
+      -ldflags "-s -w -X main.version=${VERSION}" \
+      -o /out/dmr-hub ./cmd/dmr-hub
+
+# ---------------------------------------------------------------- qemu
+# Only the single static qemu-arm binary is needed, not the whole qemu-user
+# package (~400 MB with all targets).
+FROM ${DEBIAN_IMAGE} AS qemu
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qemu-user \
+ && rm -rf /var/lib/apt/lists/*
+
+# ---------------------------------------------------------------- runtime
+FROM ${DEBIAN_IMAGE}
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates tzdata \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --system --uid 10001 --home-dir /var/lib/dmr-hub --shell /usr/sbin/nologin dmr-hub \
+ && install -d -o dmr-hub -g dmr-hub -m 0700 /var/lib/dmr-hub
+
+# The armhf vocoder helper runs natively on 32-bit ARM and through
+# qemu-arm-static everywhere else (x86_64, arm64 hosts without AArch32).
+COPY --from=qemu /usr/bin/qemu-arm /usr/local/bin/qemu-arm-static
+COPY dist/dmr-vocoder-armhf /usr/local/bin/dmr-vocoder
+COPY --from=build /out/dmr-hub /usr/local/bin/dmr-hub
+RUN chmod 0755 /usr/local/bin/dmr-vocoder /usr/local/bin/qemu-arm-static /usr/local/bin/dmr-hub
+
+ENV DMR_DATA_DIR=/var/lib/dmr-hub \
+    DMR_HTTP_LISTEN=:8080 \
+    DMR_HOMEBREW_LISTEN=:62031 \
+    DMR_VOCODER=/usr/local/bin/dmr-vocoder
+
+USER dmr-hub
+WORKDIR /var/lib/dmr-hub
+VOLUME ["/var/lib/dmr-hub"]
+EXPOSE 8080/tcp 62031/udp
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["/usr/local/bin/dmr-hub"]

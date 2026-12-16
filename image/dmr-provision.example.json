@@ -1,0 +1,35 @@
+{
+  "node": {
+    "name": "DL0XYZ hotspot",
+    "callsign": "DL0XYZ",
+    "dmrId": 262123401,
+    "latitude": 52.52,
+    "longitude": 13.405,
+    "location": "Berlin",
+    "description": "Dispatch edge node"
+  },
+  "modem": {
+    "rxFrequency": 433625000,
+    "txFrequency": 433625000,
+    "colorCode": 1,
+    "rfLevel": 100,
+    "txInvert": true
+  },
+  "uplink": {
+    "enabled": true,
+    "address": "hub.example.org",
+    "port": 62031,
+    "password": "change-me-uplink"
+  },
+  "wifi": {
+    "networks": [
+      { "ssid": "HomeNetwork", "psk": "change-me-wifi", "priority": 10 },
+      { "ssid": "PhoneHotspot", "psk": "change-me-too", "priority": 5 }
+    ],
+    "apSsid": "DMR-Setup",
+    "apPsk": "",
+    "fallbackSec": 30
+  },
+  "web": { "publicDashboard": true },
+  "admin": { "username": "admin", "password": "change-me-admin" }
+}

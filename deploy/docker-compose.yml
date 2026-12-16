@@ -1,0 +1,65 @@
+# dmr-hub stack: hub + Caddy (HTTPS).
+#
+#   cd deploy
+#   cp .env.example .env    # set DMR_HUB_DOMAIN
+#   docker compose up -d --build
+name: dmr-hub
+
+services:
+  hub:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.hub
+      args:
+        VERSION: ${DMR_HUB_VERSION:-dev}
+    image: ${DMR_HUB_IMAGE:-dmr-hub:latest}
+    restart: unless-stopped
+    environment:
+      DMR_DATA_DIR: /var/lib/dmr-hub
+      DMR_HTTP_LISTEN: ":8080"
+      DMR_HOMEBREW_LISTEN: ":62031"
+      DMR_VOCODER: /usr/local/bin/dmr-vocoder
+      TZ: ${TZ:-Europe/Berlin}
+    ports:
+      # Homebrew (MMDVM) peers: edge nodes connect here.
+      - "${DMR_HOMEBREW_PORT:-62031}:62031/udp"
+    expose:
+      # HTTP API/UI, only reachable through caddy.
+      - "8080"
+    volumes:
+      - hub-data:/var/lib/dmr-hub
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 15s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  caddy:
+    image: caddy:2.10.2-alpine
+    restart: unless-stopped
+    depends_on:
+      - hub
+    environment:
+      DMR_HUB_DOMAIN: ${DMR_HUB_DOMAIN:-localhost}
+    ports:
+      - "80:80/tcp"
+      - "443:443/tcp"
+      - "443:443/udp"   # HTTP/3
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  hub-data:
+  caddy-data:
+  caddy-config:

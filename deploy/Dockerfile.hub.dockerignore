@@ -1,0 +1,11 @@
+# Build context is the repository root; keep it small.
+.git
+.remember
+**/node_modules
+web/dist
+image/.cache
+vocoder-helper/build
+dist/*
+!dist/dmr-vocoder-armhf
+**/*.img
+**/*.img.xz

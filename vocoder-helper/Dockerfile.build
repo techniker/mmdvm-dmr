@@ -1,0 +1,10 @@
+# Cross toolchain image for the armhf vocoder helper.
+# Base image is pinned by tag; set DEBIAN_IMAGE in build.sh to pin a digest.
+ARG DEBIAN_IMAGE=debian:trixie-slim
+FROM ${DEBIAN_IMAGE}
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      gcc-arm-linux-gnueabihf libc6-dev-armhf-cross binutils-arm-linux-gnueabihf \
+      make curl ca-certificates qemu-user python3 \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /src/vocoder-helper

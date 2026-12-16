@@ -1,0 +1,52 @@
+[Unit]
+Description=DMR edge node (hotspot, dispatch console, web UI)
+Documentation=file:///etc/edge-release
+After=dmr-firstboot.service NetworkManager.service avahi-daemon.service time-sync.target
+Wants=NetworkManager.service
+# Never give up: the unit is the whole purpose of this device.
+StartLimitIntervalSec=0
+
+[Service]
+# The application calls sd_notify itself: READY=1 once the modem and the web
+# server are up, then WATCHDOG=1 at least every WatchdogSec/2 from its main
+# loop. A hung main loop gets SIGABRT (stack dump in the journal) and a restart.
+Type=notify
+NotifyAccess=main
+WatchdogSec=30
+TimeoutStartSec=90
+TimeoutStopSec=15
+Restart=always
+RestartSec=3
+
+EnvironmentFile=-/etc/default/dmr-edge
+ExecStartPre=-/usr/sbin/rfkill unblock wifi
+ExecStart=/usr/local/bin/dmr-edge $DMR_EDGE_ARGS
+WorkingDirectory=/var/lib/dmr-edge
+
+# Runs as root: it manages system-wide NetworkManager profiles (incl. the AP
+# fallback and their secrets), sets hostname/time, reboots the unit and binds
+# 80/443. Doing that as an unprivileged user would need a set of polkit rules
+# that are as powerful as root anyway. Instead the unit is confined:
+StateDirectory=dmr-edge
+StateDirectoryMode=0700
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=no
+ProtectHostname=no
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+UMask=0077
+# NOT set on purpose: MemoryDenyWriteExecute=yes. The vocoder helper child
+# process maps the MD380 firmware writable and then makes it executable,
+# which that option forbids.
+# NOT set: PrivateDevices=yes (needs /dev/ttyAMA0, /dev/i2c-1, /dev/gpiochip*,
+# /dev/watchdog is owned by systemd itself).
+
+[Install]
+WantedBy=multi-user.target

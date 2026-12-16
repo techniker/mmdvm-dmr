@@ -1,0 +1,101 @@
+diff --git a/DMRDMORX.cpp b/DMRDMORX.cpp
+index a8fcb24..6802ece 100644
+--- a/DMRDMORX.cpp
++++ b/DMRDMORX.cpp
+@@ -50,7 +50,8 @@ m_syncCount(0U),
+ m_colorCode(0U),
+ m_state(DMORXS_NONE),
+ m_n(0U),
+-m_type(0U)
++m_type(0U),
++m_slot2(true)
+ {
+ }
+ 
+@@ -165,7 +166,7 @@ void CDMRDMORX::databit(bool bit)
+       if (m_state != DMORXS_NONE) {
+         m_syncCount++;
+         if (m_syncCount >= MAX_SYNC_LOST_FRAMES) {
+-          serial.writeDMRLost(true);
++          serial.writeDMRLost(m_slot2);
+           reset();
+         }
+       }
+@@ -177,7 +178,7 @@ void CDMRDMORX::databit(bool bit)
+         } else {
+           frame[0U] = ++m_n;
+         }
+-        serial.writeDMRData(true, frame, DMR_FRAME_LENGTH_BYTES + 1U);
++        serial.writeDMRData(m_slot2, frame, DMR_FRAME_LENGTH_BYTES + 1U);
+       } else if (m_state == DMORXS_DATA) {
+         if (m_type != 0x00U) {
+           frame[0U] = CONTROL_DATA | m_type;
+@@ -200,9 +201,16 @@ void CDMRDMORX::databit(bool bit)
+ 
+ void CDMRDMORX::correlateSync()
+ {
+-  if ( (countBits64((m_patternBuffer & DMR_SYNC_BITS_MASK) ^ DMR_MS_DATA_SYNC_BITS) <= MAX_SYNC_BYTES_ERRS) || \
+-    (countBits64((m_patternBuffer & DMR_SYNC_BITS_MASK) ^ DMR_S2_DATA_SYNC_BITS) <= MAX_SYNC_BYTES_ERRS) ) {
++  uint64_t pattern = m_patternBuffer & DMR_SYNC_BITS_MASK;
++  // TDMA direct mode slot 1 sync is accepted too; frames of such a stream
++  // are reported to the host as slot 1 (MMDVM_DMR_DATA1/LOST1).
++  bool s1data  = countBits64(pattern ^ DMR_S1_DATA_SYNC_BITS) <= MAX_SYNC_BYTES_ERRS;
++  bool s1voice = !s1data && countBits64(pattern ^ DMR_S1_VOICE_SYNC_BITS) <= MAX_SYNC_BYTES_ERRS;
++
++  if ( s1data || (countBits64(pattern ^ DMR_MS_DATA_SYNC_BITS) <= MAX_SYNC_BYTES_ERRS) || \
++    (countBits64(pattern ^ DMR_S2_DATA_SYNC_BITS) <= MAX_SYNC_BYTES_ERRS) ) {
+     m_control = CONTROL_DATA;
++    m_slot2   = !s1data;
+     m_syncPtr = m_dataPtr;
+ 
+     m_startPtr = m_dataPtr + DMO_BUFFER_LENGTH_BITS - DMR_SLOT_TYPE_LENGTH_BITS / 2U - DMR_INFO_LENGTH_BITS / 2U - DMR_SYNC_LENGTH_BITS + 1;
+@@ -215,9 +223,10 @@ void CDMRDMORX::correlateSync()
+ 
+     m_modeTimerCnt = 0;
+     //DEBUG4("SYNC MS Data found pos/start/end:", m_dataPtr, m_startPtr, m_endPtr);
+-  } else if ( (countBits64((m_patternBuffer & DMR_SYNC_BITS_MASK) ^ DMR_MS_VOICE_SYNC_BITS) <= MAX_SYNC_BYTES_ERRS) || \
+-    (countBits64((m_patternBuffer & DMR_SYNC_BITS_MASK) ^ DMR_S2_VOICE_SYNC_BITS) <= MAX_SYNC_BYTES_ERRS) ) {
++  } else if ( s1voice || (countBits64(pattern ^ DMR_MS_VOICE_SYNC_BITS) <= MAX_SYNC_BYTES_ERRS) || \
++    (countBits64(pattern ^ DMR_S2_VOICE_SYNC_BITS) <= MAX_SYNC_BYTES_ERRS) ) {
+     m_control  = CONTROL_VOICE;
++    m_slot2    = !s1voice;
+     m_syncPtr  = m_dataPtr;
+ 
+     m_startPtr = m_dataPtr + DMO_BUFFER_LENGTH_BITS - DMR_SLOT_TYPE_LENGTH_BITS / 2U - DMR_INFO_LENGTH_BITS / 2U - DMR_SYNC_LENGTH_BITS + 1;
+@@ -286,9 +295,9 @@ void CDMRDMORX::writeRSSIData(uint8_t* frame)
+   frame[34U] = (rssi >> 8) & 0xFFU;
+   frame[35U] = (rssi >> 0) & 0xFFU;
+   
+-  serial.writeDMRData(true, frame, DMR_FRAME_LENGTH_BYTES + 3U);
++  serial.writeDMRData(m_slot2, frame, DMR_FRAME_LENGTH_BYTES + 3U);
+ #else
+-  serial.writeDMRData(true, frame, DMR_FRAME_LENGTH_BYTES + 1U);
++  serial.writeDMRData(m_slot2, frame, DMR_FRAME_LENGTH_BYTES + 1U);
+ #endif
+ }
+ 
+diff --git a/DMRDMORX.h b/DMRDMORX.h
+index 5979003..4680a0c 100644
+--- a/DMRDMORX.h
++++ b/DMRDMORX.h
+@@ -53,6 +53,7 @@ private:
+   DMORX_STATE m_state;
+   uint8_t     m_n;
+   uint8_t     m_type;
++  bool        m_slot2;  // slot of the stream being received: TS2 (and MS sync) or TS1 direct mode
+ 
+   void correlateSync();
+   void bitsToBytes(uint16_t start, uint8_t count, uint8_t* buffer);
+diff --git a/version.h b/version.h
+index c0a6589..30e9b9f 100644
+--- a/version.h
++++ b/version.h
+@@ -24,7 +24,7 @@
+ 
+ #define VER_MAJOR       "1"
+ #define VER_MINOR       "5"
+-#define VER_REV         "2"
++#define VER_REV         "2-ts1"
+ #define VERSION_DATE    "20201108"
+ 
+ #if defined(ZUMSPOT_ADF7021)

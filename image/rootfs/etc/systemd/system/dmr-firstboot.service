@@ -1,0 +1,18 @@
+[Unit]
+Description=DMR edge first-boot setup and provisioning import
+# Runs on the first boot, and again on any boot where a new
+# dmr-provision.json was dropped onto the boot partition.
+ConditionPathExists=|!/var/lib/dmr-edge/firstboot.done
+ConditionPathExists=|/boot/firmware/dmr-provision.json
+After=local-fs.target boot-firmware.mount systemd-rfkill.service
+RequiresMountsFor=/boot/firmware /var/lib
+Before=dmr-edge.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/lib/dmr-edge/firstboot.sh
+StandardOutput=journal+console
+
+[Install]
+WantedBy=multi-user.target

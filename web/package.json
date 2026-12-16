@@ -1,0 +1,29 @@
+{
+  "name": "mmdvm-dmr-web",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Web console for the MMDVM DMR dispatch system (edge and hub)",
+  "author": "Sixtopia.net",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "mock": "node mock/server.mjs",
+    "mock:hub": "MOCK_MODE=hub node mock/server.mjs",
+    "build": "npm run check && vite build",
+    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "leaflet": "1.9.4"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@tsconfig/svelte": "^5.0.9",
+    "@types/leaflet": "^1.9.23",
+    "svelte": "^5.60.2",
+    "svelte-check": "^4.7.9",
+    "typescript": "~6.0.3",
+    "vite": "^8.4.2",
+    "ws": "^8.23.1"
+  }
+}

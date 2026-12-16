@@ -1,0 +1,29 @@
+# TLS front end for dmr-hub.
+#
+# DMR_HUB_DOMAIN  public DNS name (A/AAAA record pointing at this host).
+#                 Caddy obtains and renews a Let's Encrypt certificate for it.
+#                 "localhost" (default) uses Caddy's internal CA instead.
+{
+	# Uncomment to receive certificate expiry notices.
+	# email you@example.org
+}
+
+{$DMR_HUB_DOMAIN:localhost} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "same-origin"
+		-Server
+	}
+
+	# REST API, SPA and the WebSocket endpoints (/api/ws, /api/audio).
+	# Caddy passes WebSocket upgrades through transparently; flushing
+	# immediately keeps the 20 ms audio frames from being buffered.
+	reverse_proxy hub:8080 {
+		flush_interval -1
+		stream_close_delay 5m
+		header_up X-Real-IP {remote_host}
+	}
+}

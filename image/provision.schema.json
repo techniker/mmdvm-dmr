@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sixtopia.net/schemas/dmr-edge/provision.schema.json",
+  "title": "dmr-edge provisioning file",
+  "description": "Optional file /boot/firmware/dmr-provision.json, imported once by dmr-firstboot.service into /var/lib/dmr-edge/provision.json (mode 0600) and applied by dmr-edge on start. It is the edge config object from docs/api.md plus an initial admin account. Every section and field is optional: missing values keep their defaults.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "node": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "maxLength": 64, "description": "Display name of this node" },
+        "callsign": { "type": "string", "pattern": "^[A-Za-z0-9/]{0,12}$" },
+        "dmrId": { "type": "integer", "minimum": 0, "maximum": 4294967295, "description": "DMR ID (7 digits) or repeater/hotspot ID (9 digits)" },
+        "latitude": { "type": "number", "minimum": -90, "maximum": 90 },
+        "longitude": { "type": "number", "minimum": -180, "maximum": 180 },
+        "location": { "type": "string", "maxLength": 64 },
+        "description": { "type": "string", "maxLength": 128 }
+      }
+    },
+    "modem": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "port": { "type": "string", "default": "/dev/ttyAMA0" },
+        "speed": { "type": "integer", "enum": [57600, 115200, 230400, 460800], "default": 115200 },
+        "rxFrequency": { "type": "integer", "minimum": 100000000, "maximum": 1000000000, "description": "Hz" },
+        "txFrequency": { "type": "integer", "minimum": 100000000, "maximum": 1000000000, "description": "Hz" },
+        "rxOffset": { "type": "integer", "description": "Hz" },
+        "txOffset": { "type": "integer", "description": "Hz" },
+        "rfLevel": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "rxLevel": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "txLevel": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "colorCode": { "type": "integer", "minimum": 0, "maximum": 15 },
+        "duplex": { "type": "boolean" },
+        "rxInvert": { "type": "boolean" },
+        "txInvert": { "type": "boolean" },
+        "pttInvert": { "type": "boolean" },
+        "txDelay": { "type": "integer", "minimum": 0, "maximum": 1000, "description": "ms" }
+      }
+    },
+    "dispatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dispatcherId": { "type": "integer", "minimum": 0, "maximum": 16777215 },
+        "hangTimeMs": { "type": "integer", "minimum": 0, "maximum": 60000 },
+        "pttTimeoutSec": { "type": "integer", "minimum": 0, "maximum": 3600 },
+        "arsEnabled": { "type": "boolean" },
+        "locatePeriodSec": { "type": "integer", "minimum": 0 },
+        "talkgroups": { "type": "array", "description": "Talkgroup objects as in docs/api.md" }
+      }
+    },
+    "uplink": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "address": { "type": "string", "description": "Hub host name or IP" },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 62031 },
+        "password": { "type": "string" },
+        "options": { "type": "string" }
+      }
+    },
+    "wifi": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "networks": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["ssid"],
+            "properties": {
+              "ssid": { "type": "string", "minLength": 1, "maxLength": 32 },
+              "psk": { "type": "string", "description": "WPA2/WPA3 passphrase (8-63 chars); empty for an open network", "anyOf": [ { "maxLength": 0 }, { "minLength": 8, "maxLength": 63 } ] },
+              "priority": { "type": "integer", "description": "Higher wins (NetworkManager autoconnect-priority)" }
+            }
+          }
+        },
+        "apSsid": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "apPsk": { "type": "string", "description": "Setup AP passphrase; empty = device-specific default", "anyOf": [ { "maxLength": 0 }, { "minLength": 8, "maxLength": 63 } ] },
+        "fallbackSec": { "type": "integer", "minimum": 5, "maximum": 3600 }
+      }
+    },
+    "display": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "driver": { "type": "string", "enum": ["ssd1306"] },
+        "i2cBus": { "type": "integer", "minimum": 0 },
+        "address": { "type": "integer", "minimum": 0, "maximum": 127, "description": "7-bit I2C address, 60 = 0x3C" },
+        "rotate": { "type": "boolean" },
+        "sleepAfterSec": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "leds": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "hub": { "$ref": "#/$defs/gpio" },
+        "rx": { "$ref": "#/$defs/gpio" },
+        "tx": { "$ref": "#/$defs/gpio" },
+        "alarm": { "$ref": "#/$defs/gpio" }
+      }
+    },
+    "web": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "publicDashboard": { "type": "boolean" }
+      }
+    },
+    "admin": {
+      "type": "object",
+      "description": "Initial web UI admin account. Created on import (replaces the /api/setup step). The plain-text password only lives in the 0600 provisioning file; dmr-edge stores a hash.",
+      "additionalProperties": false,
+      "required": ["username", "password"],
+      "properties": {
+        "username": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,32}$" },
+        "password": { "type": "string", "minLength": 8, "maxLength": 128 }
+      }
+    }
+  },
+  "$defs": {
+    "gpio": { "type": "integer", "minimum": 0, "maximum": 27, "description": "BCM GPIO number" }
+  }
+}
