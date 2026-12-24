@@ -571,15 +571,12 @@ func (s *Server) firstPassword(w http.ResponseWriter, r *http.Request, _ *model.
 	if req.Password == "" {
 		return nil, errCode(400, "password required")
 	}
-	if err := s.st.PutUser(u.Username, req.Password, u.Role); err != nil {
-		return nil, err
-	}
-	// Anyone else who signed in with the well-known password is out.
 	ck, err := r.Cookie("sid")
 	if err != nil {
 		return nil, err
 	}
-	if err := s.st.DeleteOtherSessions(u.Username, ck.Value); err != nil {
+	// Anyone else who signed in with the well-known password is signed out.
+	if err := s.st.SetFirstPassword(req.Password, ck.Value); err != nil {
 		return nil, err
 	}
 	s.st.Audit(u.Username, "first_password", u.Username, "")
@@ -613,16 +610,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *model.User) (a
 	if blocked {
 		return nil, errCode(429, "too many failed logins, try again later")
 	}
-	role, ok := s.st.CheckPassword(req.Username, req.Password)
+	sid, role, ok, err := s.st.Login(req.Username, req.Password, 30*24*time.Hour)
+	if err != nil {
+		return nil, err
+	}
 	if !ok {
 		s.loginMu.Lock()
 		s.loginFail[ip] = append(s.loginFail[ip], time.Now())
 		s.loginMu.Unlock()
 		return nil, errCode(401, "invalid username or password")
-	}
-	sid, err := s.st.NewSession(req.Username, 30*24*time.Hour)
-	if err != nil {
-		return nil, err
 	}
 	s.setCookie(w, r, sid, 30*24*3600)
 	return model.User{Username: req.Username, Role: role}, nil

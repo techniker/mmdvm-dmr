@@ -198,23 +198,45 @@ func (s *Store) EnsureDefaultLogin() error {
 // i.e. the device has not been set up.
 func (s *Store) DefaultLoginActive() bool { return s.factoryLogin.Load() }
 
-// clearDefaultLogin ends the factory state once its account got a new
-// password or was removed.
-func (s *Store) clearDefaultLogin(username string) error {
-	if username != DefaultUser || !s.factoryLogin.Load() {
-		return nil
+// endFactoryLogin ends the factory state inside tx and signs out everyone who
+// used the well-known password, except session keep. With remove the account
+// goes as well. It reports whether the state was active; the caller clears
+// s.factoryLogin after the commit.
+func endFactoryLogin(tx *sql.Tx, keep string, remove bool) (bool, error) {
+	res, err := tx.Exec(`DELETE FROM kv WHERE k=?`, factoryLoginKey)
+	if err != nil {
+		return false, err
 	}
-	if _, err := s.db.Exec(`DELETE FROM kv WHERE k=?`, factoryLoginKey); err != nil {
-		return err
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return false, err
 	}
-	s.factoryLogin.Store(false)
-	return nil
+	if _, err := tx.Exec(`DELETE FROM sessions WHERE username=? AND id<>?`, DefaultUser, keep); err != nil {
+		return false, err
+	}
+	if remove {
+		if _, err := tx.Exec(`DELETE FROM users WHERE username=?`, DefaultUser); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 func validRole(r string) bool { return r == "admin" || r == "dispatcher" || r == "viewer" }
 
 // PutUser creates or updates a user. Empty password keeps the existing hash.
+// A new password for the factory account, or another admin account next to it,
+// ends the factory login.
 func (s *Store) PutUser(username, password, role string) error {
+	return s.putUser(username, password, role, "")
+}
+
+// SetFirstPassword replaces the factory password; only session keep stays
+// signed in.
+func (s *Store) SetFirstPassword(password, keep string) error {
+	return s.putUser(DefaultUser, password, "admin", keep)
+}
+
+func (s *Store) putUser(username, password, role, keep string) error {
 	username = strings.TrimSpace(username)
 	if username == "" || len(username) > 64 {
 		return errors.New("invalid username")
@@ -239,42 +261,111 @@ func (s *Store) PutUser(username, password, role string) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`INSERT INTO users(username,hash,role) VALUES(?,?,?)
-		ON CONFLICT(username) DO UPDATE SET hash=excluded.hash, role=excluded.role`, username, string(h), role)
+	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
-	return s.clearDefaultLogin(username)
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`INSERT INTO users(username,hash,role) VALUES(?,?,?)
+		ON CONFLICT(username) DO UPDATE SET hash=excluded.hash, role=excluded.role`, username, string(h), role); err != nil {
+		return err
+	}
+	ended := false
+	if username == DefaultUser || role == "admin" {
+		if ended, err = endFactoryLogin(tx, keep, username != DefaultUser); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if ended {
+		s.factoryLogin.Store(false)
+	}
+	return nil
 }
 
 func (s *Store) DeleteUser(username string) error {
-	if _, err := s.db.Exec(`DELETE FROM sessions WHERE username=?`, username); err != nil {
+	tx, err := s.db.Begin()
+	if err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(`DELETE FROM users WHERE username=?`, username); err != nil {
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`DELETE FROM sessions WHERE username=?`, username); err != nil {
 		return err
 	}
-	return s.clearDefaultLogin(username)
+	if _, err := tx.Exec(`DELETE FROM users WHERE username=?`, username); err != nil {
+		return err
+	}
+	ended := false
+	if username == DefaultUser {
+		if ended, err = endFactoryLogin(tx, "", true); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if ended {
+		s.factoryLogin.Store(false)
+	}
+	return nil
 }
 
 // CheckPassword verifies credentials and returns the role.
 func (s *Store) CheckPassword(username, password string) (string, bool) {
-	var hash, role string
+	_, role, ok := s.verify(username, password)
+	return role, ok
+}
+
+// verify checks credentials and returns the hash they matched.
+func (s *Store) verify(username, password string) (hash, role string, ok bool) {
 	if err := s.db.QueryRow(`SELECT hash, role FROM users WHERE username=?`, username).Scan(&hash, &role); err != nil {
 		// spend comparable time to avoid user enumeration by timing
 		_ = bcrypt.CompareHashAndPassword([]byte("$2a$10$7EqJtq98hPqEX7fNZaFWoOhi5BWX4Z6gZ5sMPFqz5Q9Y8Qe1yZ1Ia"), []byte(password))
-		return "", false
+		return "", "", false
 	}
 	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil {
-		return "", false
+		return "", "", false
 	}
-	return role, true
+	return hash, role, true
+}
+
+// Login checks credentials and opens a session. The session is only created
+// while the verified password is still the current one, so a password change
+// during the (slow) check cannot leave a session of the old password behind.
+func (s *Store) Login(username, password string, ttl time.Duration) (sid, role string, ok bool, err error) {
+	hash, role, ok := s.verify(username, password)
+	if !ok {
+		return "", "", false, nil
+	}
+	sid, ok, err = s.sessionFor(username, hash, ttl)
+	return sid, role, ok, err
+}
+
+func (s *Store) sessionFor(username, hash string, ttl time.Duration) (string, bool, error) {
+	id := newSessionID()
+	res, err := s.db.Exec(`INSERT INTO sessions(id,username,expires) SELECT ?,username,? FROM users WHERE username=? AND hash=?`,
+		id, ms(time.Now().Add(ttl)), username, hash)
+	if err != nil {
+		return "", false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n == 0 {
+		return "", false, err
+	}
+	_, _ = s.db.Exec(`DELETE FROM sessions WHERE expires < ?`, ms(time.Now()))
+	return id, true, nil
+}
+
+func newSessionID() string {
+	var b [24]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
 }
 
 func (s *Store) NewSession(username string, ttl time.Duration) (string, error) {
-	var b [24]byte
-	_, _ = rand.Read(b[:])
-	id := hex.EncodeToString(b[:])
+	id := newSessionID()
 	_, err := s.db.Exec(`INSERT INTO sessions(id,username,expires) VALUES(?,?,?)`, id, username, ms(time.Now().Add(ttl)))
 	_, _ = s.db.Exec(`DELETE FROM sessions WHERE expires < ?`, ms(time.Now()))
 	return id, err
@@ -284,19 +375,16 @@ func (s *Store) NewSession(username string, ttl time.Duration) (string, error) {
 func (s *Store) Session(id string) (model.User, bool) {
 	var u model.User
 	var exp int64
+	// Read before the session: once the flag is seen cleared, sessions of the
+	// factory password are gone from the table too.
+	factory := s.DefaultLoginActive()
 	err := s.db.QueryRow(`SELECT s.username, u.role, s.expires FROM sessions s JOIN users u ON u.username=s.username WHERE s.id=?`, id).
 		Scan(&u.Username, &u.Role, &exp)
 	if err != nil || exp < ms(time.Now()) {
 		return u, false
 	}
-	u.MustChangePassword = u.Username == DefaultUser && s.DefaultLoginActive()
+	u.MustChangePassword = u.Username == DefaultUser && factory
 	return u, true
-}
-
-// DeleteOtherSessions signs a user out everywhere except in session keep.
-func (s *Store) DeleteOtherSessions(username, keep string) error {
-	_, err := s.db.Exec(`DELETE FROM sessions WHERE username=? AND id<>?`, username, keep)
-	return err
 }
 
 func (s *Store) DeleteSession(id string) { _, _ = s.db.Exec(`DELETE FROM sessions WHERE id=?`, id) }

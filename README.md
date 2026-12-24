@@ -16,7 +16,7 @@ Both share one Go engine and one web UI.
 
 ![Dispatcher console with two active channels, caller details, messages and push-to-talk](docs/screenshots/console.png)
 
-**Status:** version 0.1.39, running on a Raspberry Pi 4 and a Zero 2 W with an
+**Status:** version 0.1.40, running on a Raspberry Pi 4 and a Zero 2 W with an
 MMDVM_HS hat; field-tested with MOTOTRBO radios. [PLAN.md](PLAN.md) lists what is verified and the known gaps.
 
 **Contents:** [Screenshots](#screenshots) · [Try it without hardware](#try-it-without-hardware) ·

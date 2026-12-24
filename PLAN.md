@@ -1,6 +1,6 @@
 # Architecture and status
 
-Status: 2026-12-24, version 0.1.39. Running on a Raspberry Pi 4 and in field test on a Zero 2 W, both with an MMDVM_HS hat; MOTOTRBO radios (DP4801e, R7).
+Status: 2026-12-24, version 0.1.40. Running on a Raspberry Pi 4 and in field test on a Zero 2 W, both with an MMDVM_HS hat; MOTOTRBO radios (DP4801e, R7).
 
 ## Decisions
 
