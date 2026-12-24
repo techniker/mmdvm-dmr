@@ -65,6 +65,8 @@ export const audio = $state({
     reason: '' as string,
   },
   target: loadJson(TARGET_KEY, { channel: '', dst: 0, group: true }),
+  // When the last call from this console was active; 0 = nothing to return from.
+  returnFrom: 0,
   hangMs: 3000,
   framesTx: 0,
 });
@@ -87,6 +89,7 @@ export function setPrefs(id: string, patch: Partial<ChannelPrefs>) {
 }
 
 export function saveTarget() {
+  audio.returnFrom = 0; // a new choice stays until the next call
   try {
     localStorage.setItem(TARGET_KEY, JSON.stringify(audio.target));
   } catch {
@@ -313,6 +316,7 @@ let requestTimer: ReturnType<typeof setTimeout> | null = null;
 let hangTimer: ReturnType<typeof setTimeout> | null = null;
 
 function setPtt(state: PttState, reason = '') {
+  if (audio.ptt.state === 'tx' && state !== 'tx') audio.returnFrom = Date.now();
   audio.ptt.state = state;
   audio.ptt.since = Date.now();
   audio.ptt.reason = reason;

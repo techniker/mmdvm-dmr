@@ -82,6 +82,8 @@ go run ./cmd/dmr-fakespot -hub 127.0.0.1:62031 -password <password> -dispatcher 
 | Call alerts (page a radio, radios page the dispatcher) | ✓ | ✓ |
 | Announcements: uploaded audio files, text to speech (Piper / eSpeak NG), stoppable | ✓ | ✓ |
 | Scheduled station ID and time/date announcements | ✓ | ✓ |
+| MQTT: text messages, alerts, queries and spoken text per radio or talkgroup ([docs/mqtt.md](docs/mqtt.md)) | ✓ | ✓ |
+| Console returns to a home talkgroup after a call (Settings, Dispatch) | ✓ | ✓ |
 | Simplex TX sync auto-detection (repeater mode or Dual Capacity Direct Mode) | ✓ | – |
 | OLED screen saver (sleeps after 5 s without new status) | ✓ | – |
 | Emergency: voice-call flag and alarm CSBK, latched until ACK + clear, audit trail | ✓ | ✓ |
@@ -110,7 +112,8 @@ docs/research.md.
 
 Disable and Enable use the Motorola inhibit signalling; the radio must allow it
 in its programming, and its confirmation is shown in the directory. The buttons
-are in the caller panel and, for any radio, under Edit in the directory. A disabled
+are in the panel at the top of the console (click any radio in the list to show it
+there) and under Edit in the directory. A disabled
 radio cannot make emergency calls. Try it on a spare radio first: without an
 answer over the air, only the programming software enables a radio again.
 
@@ -271,6 +274,8 @@ Copyright (C) 2026 Sixtopia.net. GPL-2.0-or-later, see [LICENSE](LICENSE).
   build time and ends up in `dmr-vocoder-armhf`, in the SD card image and in the
   hub container image. Do not redistribute those builds; using them is your
   responsibility.
+- `github.com/eclipse/paho.mqtt.golang` is used under the Eclipse Distribution
+  License 1.0 (BSD-3-Clause).
 - Map tiles: © OpenStreetMap contributors.
 
 ## Regulatory note

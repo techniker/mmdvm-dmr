@@ -5,32 +5,46 @@
   import { fmtDuration, fmtBer, fmtRssi, berClass, rssiClass, fmtAge, fmtCoord, fmtTime, ageMs } from '../lib/format';
   import { navigate } from '../lib/router.svelte';
 
-  let { channelId, onmessage }: { channelId: string; onmessage?: (id: number) => void } = $props();
+  // selected: a radio picked by the operator; it stays, whoever calls meanwhile.
+  let {
+    channelId,
+    selected,
+    onmessage,
+    onclose,
+  }: { channelId: string; selected?: number; onmessage?: (id: number) => void; onclose?: () => void } = $props();
 
-  const ch = $derived(channels.get(channelId));
+  const picked = $derived(selected !== undefined);
+  const talking = $derived(picked ? [...channels.values()].find((c) => c.state !== 'idle' && c.call?.src === selected) : undefined);
+  const recent = $derived(lists.lastHeard.find((h) => h.origin !== 'dispatcher' && (picked ? h.src === selected : h.channel === channelId)));
+  const ch = $derived(picked ? talking : channels.get(channelId));
   const live = $derived(ch?.call && ch.state !== 'idle' ? ch.call : undefined);
-  const full = $derived(lists.liveCalls[channelId]);
-  const recent = $derived(lists.lastHeard.find((h) => h.channel === channelId));
-  const radio = $derived(live?.src ?? recent?.src);
+  const full = $derived(picked && !ch ? undefined : lists.liveCalls[ch?.id ?? channelId]);
+  const radio = $derived(selected ?? live?.src ?? recent?.src);
   const sub = $derived(radio !== undefined ? subscribers.get(radio) : undefined);
   const pos = $derived(sub?.position ?? (full?.position ? { ...full.position, id: radio ?? 0, source: 'embedded' as const } : undefined));
+  // On a small screen the panel may be scrolled out of sight when a radio is picked.
+  let panel = $state<HTMLElement>();
+  $effect(() => {
+    if (picked && selected) panel?.scrollIntoView({ block: 'start' });
+  });
   const posAge = $derived(pos ? ageMs(pos.ts, app.now) : Infinity);
 </script>
 
-<section class="caller panel" aria-label="Current caller" class:live={!!live} class:emergency={live?.emergency}>
+<section bind:this={panel} class="caller panel" aria-label={picked ? 'Selected radio' : 'Current caller'} class:live={!!live} class:emergency={live?.emergency}>
   <header>
     <div class="what">
-      <span class="lbl">{live ? (ch?.state === 'tx' ? 'Dispatcher on air' : 'Talking now') : 'Last caller'} on {ch?.name ?? '–'}</span>
+      <span class="lbl">{#if picked}Selected radio{live ? `, talking now on ${ch?.name ?? '–'}` : ''}{:else}{live ? (ch?.state === 'tx' ? 'Dispatcher on air' : 'Talking now') : 'Last caller'} on {ch?.name ?? '–'}{/if}</span>
       {#if radio !== undefined}
         <div class="id">
-          <strong>{radioLabel(radio, live?.srcCallsign ?? recent?.callsign)}</strong>
-          <span class="num">{radio}</span>
+          <strong>{radioLabel(radio, sub?.callsign ?? live?.srcCallsign ?? recent?.callsign)}</strong>
+          {#if radioLabel(radio, sub?.callsign ?? live?.srcCallsign ?? recent?.callsign) !== String(radio)}<span class="num">{radio}</span>{/if}
           {#if sub}<span class="presence"><i class="dot" class:on={sub.online}></i>{sub.online ? 'registered' : 'not registered'}</span>{/if}
         </div>
       {/if}
     </div>
     {#if live}<span class="chip {ch?.state === 'tx' ? 'tx' : 'rx'}">{ch?.state === 'tx' ? 'TX' : 'RX'} {fmtDuration(app.now - Date.parse(live.start))}</span>{/if}
     {#if live?.emergency}<span class="chip emerg">Emergency</span>{/if}
+    {#if picked}<button class="small ghost" onclick={() => onclose?.()} title="Go back to the last caller"><Icon name="x" size={18} />Show last caller</button>{/if}
   </header>
   {#if radio !== undefined}
     <div class="body">
@@ -46,7 +60,7 @@
             {:else if recent}{recent.dstName ?? (recent.type === 'group' ? tgName(recent.dst) : radioLabel(recent.dst))}{:else}–{/if}
           </dd>
         </div>
-        <div><dt>BER</dt><dd class="num q-{berClass(ch?.ber ?? recent?.ber)}">{fmtBer(live ? ch?.ber : recent?.ber)}</dd></div>
+        <div><dt>BER</dt><dd class="num q-{berClass(live ? ch?.ber : recent?.ber)}">{fmtBer(live ? ch?.ber : recent?.ber)}</dd></div>
         {#if live && ch?.rssi !== undefined}<div><dt>RSSI</dt><dd class="num q-{rssiClass(ch?.rssi)}">{fmtRssi(ch?.rssi)}</dd></div>{/if}
         {#if pos}
         <div class="wide">
@@ -75,7 +89,8 @@
         {/if}
         <div><dt>Last call</dt><dd class="num">{recent ? `${fmtTime(recent.start)}, ${fmtDuration(recent.durationMs)}` : '–'}</dd></div>
       </dl>
-      <RadioActions {radio} {onmessage} />
+      <!-- Our own transmission: there is no radio to act on. -->
+      {#if picked || !live || ch?.state !== 'tx'}<RadioActions {radio} {onmessage} />{/if}
     </div>
   {:else}
     <div class="empty">No calls on this channel yet. Caller details appear here when a radio keys up.</div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Icon from '../../components/Icon.svelte';
   import type { Talkgroup } from '../../lib/types';
   import { api } from '../../lib/api';
@@ -6,6 +7,30 @@
 
   let rows = $state<Talkgroup[]>(lists.talkgroups.map((t) => ({ ...t })));
   let saving = $state(false);
+  let shown = JSON.stringify(lists.talkgroups);
+  // After a page refresh this page is shown before the list has arrived. An
+  // empty table must not be taken for the list and saved.
+  let phase = $state<'loading' | 'ready' | 'failed'>('loading');
+  function load() {
+    phase = 'loading';
+    api.get<Talkgroup[]>('/api/talkgroups').then(
+      (l) => {
+        lists.talkgroups = l;
+        rows = l.map((t) => ({ ...t }));
+        shown = JSON.stringify(l);
+        phase = 'ready';
+      },
+      () => (phase = 'failed'),
+    );
+  }
+  load();
+  // Changed at another console: show it, unless something is being edited here.
+  $effect(() => {
+    const now = JSON.stringify(lists.talkgroups);
+    if (now === shown) return;
+    if (untrack(() => JSON.stringify(rows)) === shown) rows = JSON.parse(now);
+    shown = now;
+  });
   const dirty = $derived(JSON.stringify(rows) !== JSON.stringify(lists.talkgroups));
 
   async function save() {
@@ -30,9 +55,14 @@
 <section class="panel">
   <header>
     <h2>Talkgroups</h2>
-    <button class="small" onclick={() => rows.push({ id: 0, name: '', monitored: true })}><Icon name="plus" size={18} /> Add talkgroup</button>
-    <button class="primary small" disabled={!dirty || saving} onclick={save}>{saving ? 'Saving' : 'Save list'}</button>
+    <button class="small" disabled={phase !== 'ready'} onclick={() => rows.push({ id: 0, name: '', monitored: true })}><Icon name="plus" size={18} /> Add talkgroup</button>
+    <button class="primary small" disabled={phase !== 'ready' || !dirty || saving} onclick={save}>{saving ? 'Saving' : 'Save list'}</button>
   </header>
+  {#if phase === 'loading'}
+    <div class="empty">Loading talkgroups</div>
+  {:else if phase === 'failed'}
+    <div class="empty">Talkgroups could not be loaded. <button onclick={load}>Retry</button></div>
+  {:else}
   <table class="grid">
     <thead><tr><th>ID</th><th>Name</th><th>Timeslot</th><th>Monitored</th><th></th></tr></thead>
     <tbody>
@@ -55,6 +85,7 @@
       {/each}
     </tbody>
   </table>
+  {/if}
 </section>
 
 <style>

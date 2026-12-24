@@ -49,6 +49,8 @@
         "hangTimeMs": { "type": "integer", "minimum": 0, "maximum": 60000 },
         "pttTimeoutSec": { "type": "integer", "minimum": 0, "maximum": 3600 },
         "arsEnabled": { "type": "boolean" },
+        "homeTalkgroup": { "type": "integer", "minimum": 0, "maximum": 16777215, "description": "Consoles return to this talkgroup after a call (0 = off)" },
+        "homeReturnSec": { "type": "integer", "minimum": 0 },
         "locatePeriodSec": { "type": "integer", "minimum": 0 },
         "talkgroups": { "type": "array", "description": "Talkgroup objects as in docs/api.md" }
       }
@@ -108,6 +110,18 @@
         "rx": { "$ref": "#/$defs/gpio" },
         "tx": { "$ref": "#/$defs/gpio" },
         "alarm": { "$ref": "#/$defs/gpio" }
+      }
+    },
+    "mqtt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "broker": { "type": "string", "description": "tcp://host:1883 or ssl://host:8883" },
+        "username": { "type": "string" },
+        "password": { "type": "string" },
+        "topic": { "type": "string", "default": "dmr" },
+        "tlsInsecure": { "type": "boolean" }
       }
     },
     "web": {

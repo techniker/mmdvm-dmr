@@ -112,10 +112,13 @@ Command = { id:string, type:"radio_check"|"locate"|"locate_periodic"|"locate_sto
 | GET | `/api/commands?limit=` | viewer | `Command[]` |
 | POST | `/api/commands` | dispatcher | `{"type":"locate","target":2620001,"params":{"intervalSec":60}}` → `Command`. `inhibit` (disable the radio), `uninhibit` and `remote_monitor` need admin and a single radio as target; `remote_monitor` also needs `dispatch.remoteMonitorFrame` |
 | | config `dispatch.remoteMonitorFrame` | admin | Motorola CSBK that opens a radio's microphone, 10 bytes as hex without CRC, with `TTTTTT` for the target and `SSSSSS` for the sender ID in bytes 4–9; empty = off |
+| GET | `/api/mqtt` | admin | `{enabled, connected, error?}`: state of the broker connection; topics in [mqtt.md](mqtt.md) |
+| | config `mqtt` | admin | `{enabled, broker: "tcp://host:1883" \| "ssl://host:8883", username, password, topic, tlsInsecure}`; applied without a restart |
+| | config `dispatch.homeTalkgroup`, `homeReturnSec` | admin | consoles return to this talkgroup when the channel has been free that long after one of their calls; 0 = off. `/api/info` gives it to signed-in users as `home: {talkgroup, afterSec}` |
 | GET | `/api/talkgroups` | viewer | `[{id, name, slot?, monitored:boolean}]` |
 | PUT | `/api/talkgroups` | admin | replace list |
 | GET | `/api/peers` | viewer (hub) | `[{id, callsign, address, online, connectedSince, rxFreq, txFreq, slots, software, lastPing}]` |
-| GET/PUT | `/api/config` | admin | mode-specific config object (see below). PUT returns the saved config and applies it (some fields need restart → `{"restartRequired":true}`) |
+| GET/PUT | `/api/config` | admin | mode-specific config object (see below). PUT takes the whole object or parts of it: objects are merged, lists replaced, `null` ignored. It returns the saved config and applies it (some fields need restart → `{"restartRequired":true}`) |
 | POST | `/api/modem/profile` | admin | `{"name":"Site A"}` → saved config (edge). Copies the RF settings of the named entry of `modemProfiles` (`[{name, modem}]`, names unique, case-insensitive) into `modem`, keeping `port`, `speed`, `resetPin` and `bootPin`, and restarts the modem |
 | GET | `/api/modem/autotune` | admin | automatic RX tuning status (edge): `{enabled, followTx, state: off\|waiting\|measure\|probe\|settled\|search, bestOffset, liveOffset, step, searchDone?, searchTotal?, offsets:[{offset, ber, calls, frames}], history:[…], error?, pending?}`. Enabled by `modem.autoTune` (`modem.autoTuneTx` moves the TX offset along) |
 | POST | `/api/modem/autotune/reset` | admin | forget the measurements and tune again from the saved `modem.rxOffset` |
@@ -165,7 +168,8 @@ Server → client JSON text frames `{"type":..., "data":...}`:
 `channel` (Channel), `call_start` (Call), `call_end` (Call), `call_update` (Call),
 `message` (Message, new or state change), `emergency` (Emergency),
 `position` (Position), `subscriber` (Subscriber), `command` (Command),
-`peer` (Peer), `system` (system object, every 10 s for admins).
+`peer` (Peer), `system` (system object, every 10 s for admins),
+`settings` (no data: settings changed, read `/api/info` again).
 
 Anonymous public dashboard clients receive only `channel`, `call_start`, `call_end`.
 On connect the server sends `{"type":"hello","data":{"channels":[...]}}`.

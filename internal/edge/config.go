@@ -12,6 +12,7 @@ import (
 	"sixtopia.net/mmdvm-dmr/internal/announce"
 	"sixtopia.net/mmdvm-dmr/internal/engine"
 	"sixtopia.net/mmdvm-dmr/internal/model"
+	"sixtopia.net/mmdvm-dmr/internal/mqtt"
 	"sixtopia.net/mmdvm-dmr/internal/pocsag"
 	"sixtopia.net/mmdvm-dmr/internal/sysutil"
 )
@@ -115,10 +116,14 @@ type DispatchCfg struct {
 	// the radios, by key ID. Received calls with a known key ID are
 	// decrypted. EnhancedPrivacyTxKey (a key ID, 0 = off) sends console and
 	// announcement voice encrypted.
-	PrivacyKeys          []PrivacyKey      `json:"privacyKeys"`
-	EnhancedPrivacyTxKey int               `json:"enhancedPrivacyTxKey"`
-	RetentionDays        int               `json:"retentionDays"`
-	Talkgroups           []model.Talkgroup `json:"talkgroups"`
+	PrivacyKeys          []PrivacyKey `json:"privacyKeys"`
+	EnhancedPrivacyTxKey int          `json:"enhancedPrivacyTxKey"`
+	// HomeTalkgroup is what consoles return to HomeReturnSec after a call
+	// (0 = they stay on the last target).
+	HomeTalkgroup uint32            `json:"homeTalkgroup"`
+	HomeReturnSec int               `json:"homeReturnSec"`
+	RetentionDays int               `json:"retentionDays"`
+	Talkgroups    []model.Talkgroup `json:"talkgroups"`
 }
 
 type UplinkCfg struct {
@@ -182,6 +187,7 @@ type Config struct {
 	Announce      announce.Config `json:"announce"`
 	Analog        AnalogCfg       `json:"analog"`
 	Paging        PagingCfg       `json:"paging"`
+	MQTT          mqtt.Config     `json:"mqtt"`
 }
 
 // PagingCfg lists the POCSAG frequencies operators may page on and the
@@ -243,7 +249,7 @@ func Defaults() Config {
 		Analog: AnalogCfg{Name: "Analog", Device: "plughw:1,0", PTTPin: -1, Squelch: "vox", COSPin: -1, VoxLevel: -40,
 			HangMs: 800, TXDelayMs: 150, TailMs: 250, RadioID: 1, Talkgroup: 1},
 		Modem:         ModemCfg{Port: "/dev/ttyAMA0", Speed: 115200, RXFrequency: 433625000, TXFrequency: 433625000, RFLevel: 100, RXLevel: 50, TXLevel: 50, ColorCode: 1, TXInvert: true, TXDelay: 100, TXSync: "auto", Slots: "2", ResetPin: 21, BootPin: 20},
-		Dispatch:      DispatchCfg{HangTimeMs: 3000, PTTTimeoutSec: 120, ARSEnabled: true, RetentionDays: 30, BatteryPollMin: 15, DataPreambleMs: 360, EmergencyAutoAck: true},
+		Dispatch:      DispatchCfg{HangTimeMs: 3000, PTTTimeoutSec: 120, ARSEnabled: true, RetentionDays: 30, BatteryPollMin: 15, DataPreambleMs: 360, EmergencyAutoAck: true, HomeReturnSec: 15},
 		Uplink:        UplinkCfg{Port: 62031},
 		Wifi:          WifiCfg{APSSID: "DMR-Setup", FallbackSec: 30, Country: "DE"},
 		Display:       DisplayCfg{Enabled: true, Driver: "ssd1306", I2CBus: 1, Address: 0x3C, SleepAfterSec: 5},
@@ -251,6 +257,7 @@ func Defaults() Config {
 		Web:           WebCfg{PublicDashboard: true},
 		Announce:      announce.Defaults(),
 		ModemProfiles: []ModemProfile{},
+		MQTT:          mqtt.Defaults(),
 		Paging:        PagingCfg{Frequencies: []PagingFreq{}, Pagers: []PagerEntry{}},
 	}
 }
@@ -327,6 +334,12 @@ func (c *Config) Validate() error {
 	errs = append(errs, validatePaging(c.Paging)...)
 	if c.Dispatch.DispatcherID > 0xFFFFFF {
 		errs = append(errs, "dispatch.dispatcherId must be a 24-bit DMR ID")
+	}
+	if err := c.MQTT.Validate(); err != nil {
+		errs = append(errs, err.Error())
+	}
+	if c.Dispatch.HomeTalkgroup > 0xFFFFFF || c.Dispatch.HomeReturnSec < 0 {
+		errs = append(errs, "dispatch.homeTalkgroup must be a 24-bit ID and homeReturnSec not negative")
 	}
 	if c.Uplink.Enabled && (c.Uplink.Address == "" || c.Uplink.Port <= 0) {
 		errs = append(errs, "uplink address and port required")

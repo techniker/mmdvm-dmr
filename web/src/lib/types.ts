@@ -25,6 +25,7 @@ export interface Info {
   publicDashboard: boolean;
   features: Features;
   user: User | null;
+  home?: { talkgroup: number; afterSec: number }; // talk target after a call; talkgroup 0 = off
 }
 
 export type ChannelState = 'idle' | 'rx' | 'tx' | 'hang';
@@ -93,6 +94,7 @@ export interface LastHeard {
   start: string;
   durationMs: number;
   ber?: number;
+  origin?: Call['origin'];
 }
 
 export interface PublicStatus {

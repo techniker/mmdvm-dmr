@@ -20,7 +20,7 @@ export interface Section {
   title: string;
   intro?: string;
   fields: Field[];
-  custom?: 'wifi' | 'peers' | 'profiles' | 'privacy' | 'paging';
+  custom?: 'wifi' | 'peers' | 'profiles' | 'privacy' | 'paging' | 'mqtt';
   show?: (f: Features) => boolean;
 }
 
@@ -36,6 +36,22 @@ const node: Section = {
     { key: 'longitude', label: 'Longitude', type: 'number', step: 0.00001, unit: '°' },
     { key: 'location', label: 'Location', type: 'text' },
     { key: 'description', label: 'Description', type: 'text' },
+  ],
+};
+
+const mqtt: Section = {
+  key: 'mqtt',
+  title: 'MQTT',
+  custom: 'mqtt',
+  intro:
+    'Lets applications exchange text messages with radios, alert and query them, and have text spoken on air. Topics are described in docs/mqtt.md. Whoever may write to these topics on the broker can transmit: use a password and restrict the topics there.',
+  fields: [
+    { key: 'enabled', label: 'Connect to a broker', type: 'bool' },
+    { key: 'broker', label: 'Broker', type: 'text', hint: 'tcp://host:1883, or ssl://host:8883 for an encrypted connection.' },
+    { key: 'username', label: 'User name', type: 'text' },
+    { key: 'password', label: 'Password', type: 'password' },
+    { key: 'topic', label: 'Topic prefix', type: 'text', hint: 'First part of all topics. Give every node its own on a shared broker.' },
+    { key: 'tlsInsecure', label: 'Accept any certificate', type: 'bool', hint: 'For brokers with a self-signed certificate. The connection is encrypted, but the broker is not verified.' },
   ],
 };
 
@@ -130,6 +146,8 @@ const edge: Section[] = [
       { key: 'dispatcherId', label: 'Dispatcher DMR ID', type: 'number', hint: 'Radios send ARS and text messages to this ID.' },
       { key: 'hangTimeMs', label: 'Hang time', type: 'number', unit: 'ms' },
       { key: 'pttTimeoutSec', label: 'Transmit time limit', type: 'number', unit: 's' },
+      { key: 'homeTalkgroup', label: 'Home talkgroup', type: 'number', min: 0, max: 16777215, hint: 'After a call the talk target of the console returns to this talkgroup. 0 keeps the last target.' },
+      { key: 'homeReturnSec', label: 'Return after', type: 'number', min: 0, max: 3600, unit: 's', hint: 'Counted from the moment the channel is free; every answer starts it again.' },
       { key: 'arsEnabled', label: 'Accept ARS registrations', type: 'bool' },
       { key: 'locatePeriodSec', label: 'Default tracking interval', type: 'number', unit: 's', hint: '0 turns automatic tracking off.' },
       { key: 'retentionDays', label: 'Keep recordings', type: 'number', unit: 'days', hint: '0 keeps them forever.' },
@@ -238,6 +256,7 @@ const edge: Section[] = [
       { key: 'alarm', label: 'Alarm LED', type: 'number' },
     ],
   },
+  mqtt,
   {
     key: 'web',
     title: 'Web access',
@@ -270,6 +289,8 @@ const hub: Section[] = [
     fields: [
       { key: 'hangTimeMs', label: 'Hang time', type: 'number', unit: 'ms' },
       { key: 'pttTimeoutSec', label: 'Transmit time limit', type: 'number', unit: 's' },
+      { key: 'homeTalkgroup', label: 'Home talkgroup', type: 'number', min: 0, max: 16777215, hint: 'After a call the talk target of the console returns to this talkgroup. 0 keeps the last target.' },
+      { key: 'homeReturnSec', label: 'Return after', type: 'number', min: 0, max: 3600, unit: 's', hint: 'Counted from the moment the channel is free; every answer starts it again.' },
       { key: 'bridge', label: 'Bridge group calls between hotspots', type: 'bool' },
       { key: 'arsEnabled', label: 'Accept ARS registrations', type: 'bool' },
       { key: 'locatePeriodSec', label: 'Default tracking interval', type: 'number', unit: 's', hint: '0 turns automatic tracking off.' },
@@ -280,6 +301,7 @@ const hub: Section[] = [
       { key: 'remoteMonitorFrame', label: 'Remote monitor frame', type: 'text', hint: 'Signalling frame that opens a radio\'s microphone: 8 hex digits, then TTTTTT (target) and SSSSSS (sender) in the order the radios use. Send a remote monitor request from a radio and look for "unknown signalling" in the log. Empty turns the function off.' },
     ],
   },
+  mqtt,
   {
     key: 'web',
     title: 'Web access',

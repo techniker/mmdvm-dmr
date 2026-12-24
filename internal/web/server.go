@@ -17,6 +17,7 @@ import (
 	"sixtopia.net/mmdvm-dmr/internal/announce"
 	"sixtopia.net/mmdvm-dmr/internal/engine"
 	"sixtopia.net/mmdvm-dmr/internal/model"
+	"sixtopia.net/mmdvm-dmr/internal/mqtt"
 	"sixtopia.net/mmdvm-dmr/internal/store"
 )
 
@@ -38,6 +39,11 @@ type Node interface {
 	Log(lines int) []string
 	Talkgroups() []model.Talkgroup
 	SetTalkgroups([]model.Talkgroup) error
+}
+
+// homeNode has a talkgroup consoles return to after a call.
+type homeNode interface {
+	HomeTalkgroup() (tg uint32, afterSec int)
 }
 
 // profileApplier is implemented by nodes with a modem (edge).
@@ -90,6 +96,13 @@ func New(e *engine.Engine, node Node, ui fs.FS, log *slog.Logger) *Server {
 		loginFail: map[string][]time.Time{}, sessionCheck: sessionCheck}
 	s.routes()
 	return s
+}
+
+// SetMQTT enables the MQTT status endpoint.
+func (s *Server) SetMQTT(status func() mqtt.Status) {
+	s.mux.HandleFunc("GET /api/mqtt", s.api("admin", func(w http.ResponseWriter, r *http.Request, u *model.User) (any, error) {
+		return status(), nil
+	}))
 }
 
 // ServeHTTP implements http.Handler with basic security headers.
@@ -374,6 +387,7 @@ func (s *Server) routes() {
 			return nil, err
 		}
 		s.st.Audit(u.Username, "talkgroups", "", "")
+		s.e.Emit("settings", nil)
 		return s.node.Talkgroups(), nil
 	}))
 	m.HandleFunc("GET /api/peers", s.api("viewer", func(w http.ResponseWriter, r *http.Request, u *model.User) (any, error) {
@@ -392,6 +406,7 @@ func (s *Server) routes() {
 			return nil, err
 		}
 		s.st.Audit(u.Username, "config", "", "")
+		s.e.Emit("settings", nil) // consoles read /api/info again
 		if restart {
 			return map[string]any{"config": saved, "restartRequired": true}, nil
 		}
@@ -539,12 +554,18 @@ func (s *Server) routes() {
 }
 
 func (s *Server) info(w http.ResponseWriter, r *http.Request, _ *model.User) (any, error) {
+	u := s.session(r)
+	home := map[string]any{"talkgroup": 0, "afterSec": 0}
+	if hn, ok := s.node.(homeNode); ok && u != nil {
+		home["talkgroup"], home["afterSec"] = hn.HomeTalkgroup()
+	}
 	return map[string]any{
+		"home": home,
 		"mode": s.node.Mode(), "name": s.node.Name(), "version": Version,
 		"setupRequired":   s.st.UserCount() == 0,
 		"publicDashboard": s.node.PublicDashboard(),
 		"features":        s.node.Features(),
-		"user":            s.session(r),
+		"user":            u,
 	}, nil
 }
 
@@ -666,10 +687,11 @@ func (s *Server) publicStatus(w http.ResponseWriter, r *http.Request, _ *model.U
 		Start      time.Time `json:"start"`
 		DurationMs int64     `json:"durationMs"`
 		BER        *float64  `json:"ber,omitempty"`
+		Origin     string    `json:"origin"`
 	}
 	lh := make([]heard, 0, len(last))
 	for _, c := range last {
-		lh = append(lh, heard{c.Src, c.SrcCallsign, c.Dst, c.DstName, c.Type, c.Channel, c.Start, c.DurationMs, c.BER})
+		lh = append(lh, heard{c.Src, c.SrcCallsign, c.Dst, c.DstName, c.Type, c.Channel, c.Start, c.DurationMs, c.BER, c.Origin})
 	}
 	active := 0
 	if subs, err := s.st.Subscribers(); err == nil {

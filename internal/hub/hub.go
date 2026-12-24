@@ -19,6 +19,7 @@ import (
 	"sixtopia.net/mmdvm-dmr/internal/engine"
 	"sixtopia.net/mmdvm-dmr/internal/homebrew"
 	"sixtopia.net/mmdvm-dmr/internal/model"
+	"sixtopia.net/mmdvm-dmr/internal/mqtt"
 	"sixtopia.net/mmdvm-dmr/internal/sysutil"
 )
 
@@ -50,6 +51,8 @@ type Config struct {
 		// RemoteMonitorFrame: see engine.ParseCSBKTemplate.
 		RemoteMonitorFrame string            `json:"remoteMonitorFrame"`
 		RetentionDays      int               `json:"retentionDays"`
+		HomeTalkgroup      uint32            `json:"homeTalkgroup"` // see edge.DispatchCfg
+		HomeReturnSec      int               `json:"homeReturnSec"`
 		Talkgroups         []model.Talkgroup `json:"talkgroups"`
 		Bridge             bool              `json:"bridge"` // forward group calls between hotspots
 	} `json:"dispatch"`
@@ -57,6 +60,7 @@ type Config struct {
 		PublicDashboard bool `json:"publicDashboard"`
 	} `json:"web"`
 	Announce announce.Config `json:"announce"`
+	MQTT     mqtt.Config     `json:"mqtt"`
 }
 
 // Defaults returns a usable starting config.
@@ -74,6 +78,8 @@ func Defaults() Config {
 	c.Dispatch.Bridge = true
 	c.Web.PublicDashboard = true
 	c.Announce = announce.Defaults()
+	c.Dispatch.HomeReturnSec = 15
+	c.MQTT = mqtt.Defaults()
 	return c
 }
 
@@ -425,14 +431,21 @@ func (n *Node) GetConfig() any {
 
 func (n *Node) PutConfig(raw json.RawMessage) (any, bool, error) {
 	n.mu.Lock()
-	next := n.cfg
-	prevListen := n.cfg.Homebrew.Listen
+	prev := n.cfg
+	prevListen := prev.Homebrew.Listen
 	n.mu.Unlock()
-	if err := json.Unmarshal(raw, &next); err != nil {
+	var next Config
+	if err := sysutil.MergeJSON(prev, raw, &next); err != nil {
 		return nil, false, err
 	}
 	if next.Node.DispatcherID > 0xFFFFFF {
 		return nil, false, errors.New("node.dispatcherId must be a 24-bit DMR ID")
+	}
+	if err := next.MQTT.Validate(); err != nil {
+		return nil, false, err
+	}
+	if next.Dispatch.HomeTalkgroup > 0xFFFFFF || next.Dispatch.HomeReturnSec < 0 {
+		return nil, false, errors.New("dispatch.homeTalkgroup must be a 24-bit ID and homeReturnSec not negative")
 	}
 	if f := next.Dispatch.RemoteMonitorFrame; f != "" {
 		if _, err := engine.ParseCSBKTemplate(f); err != nil {
@@ -500,6 +513,20 @@ func (n *Node) WifiScan() ([]map[string]any, error) {
 }
 func (n *Node) WifiStatus() map[string]any { return map[string]any{} }
 func (n *Node) Log(lines int) []string     { return n.ring.Tail(lines) }
+
+// MQTTConfig returns the MQTT settings.
+func (n *Node) MQTTConfig() mqtt.Config {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.cfg.MQTT
+}
+
+// HomeTalkgroup is the talkgroup consoles return to after a call.
+func (n *Node) HomeTalkgroup() (tg uint32, afterSec int) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.cfg.Dispatch.HomeTalkgroup, n.cfg.Dispatch.HomeReturnSec
+}
 
 // AnnounceConfig returns the announcement settings.
 func (n *Node) AnnounceConfig() announce.Config {

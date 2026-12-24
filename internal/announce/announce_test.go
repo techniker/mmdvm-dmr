@@ -65,3 +65,41 @@ func TestStopEndsPlayoutWithTerminator(t *testing.T) {
 		t.Fatalf("call log %+v", l)
 	}
 }
+
+func TestNotifyReportsTheOutcome(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	e := engine.New(engine.Config{DispatcherID: 2360, HangTime: 100 * time.Millisecond}, st, vocoder.NewPool(nil, 1, nil), nil)
+	defer e.Close()
+	e.AddChannel(engine.ChannelSpec{ID: "rf:2", Slot: 2, CC: 1, Send: func(engine.Burst) error { return nil }})
+	s := New(e, &tts.Engine{}, t.TempDir(), Defaults, func() string { return "" }, nil)
+	run := func(ch string) (out []string) {
+		c := make(chan string, 4)
+		s.startNotify(ch, "test", "", 1001, false, "op", 0, [][9]byte{vocoder.Silence()}, time.Second, func(state string, err error) {
+			if err != nil {
+				state += ": " + err.Error()
+			}
+			c <- state
+		})
+		for {
+			select {
+			case x := <-c:
+				out = append(out, x)
+				if x != "onair" {
+					return out
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatalf("no outcome, got %v", out)
+			}
+		}
+	}
+	if o := run("rf:2"); len(o) != 2 || o[0] != "onair" || o[1] != "done" {
+		t.Errorf("played: %v", o)
+	}
+	if o := run("rf:9"); len(o) != 1 || o[0] != "failed: unknown channel" {
+		t.Errorf("no such channel: %v", o)
+	}
+}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Icon from './Icon.svelte';
   import { app, can, channels, lists, subscribers, sortedChannels, radioLabel, tgName } from '../lib/state.svelte';
   import { audio, pttDown, pttUp, saveTarget } from '../lib/audio/engine.svelte';
@@ -36,6 +37,30 @@
     if (!audio.target.channel && chans.length) audio.target.channel = chans[0].id;
     if (!audio.target.dst && lists.talkgroups.length) audio.target.dst = lists.talkgroups[0].id;
   });
+
+  // After a call the target goes back to the home talkgroup, once the channel
+  // has been quiet for the configured time. Answers start the time again.
+  const home = $derived(app.info?.home);
+  const isHome = $derived(audio.target.group && audio.target.dst === home?.talkgroup);
+  const returning = $derived(!!home?.talkgroup && !isHome && audio.returnFrom > 0 && !editTarget);
+  const returnIn = $derived(returning ? Math.max(0, Math.ceil(home!.afterSec - (app.now - audio.returnFrom) / 1000)) : 0);
+  $effect(() => {
+    const now = app.now;
+    const active = st !== 'idle' || (!!txChannel && txChannel.state !== 'idle');
+    untrack(() => {
+      if (!returning) return;
+      if (active) audio.returnFrom = now;
+      else if (now - audio.returnFrom >= home!.afterSec * 1000) goHome();
+    });
+  });
+  function goHome() {
+    const slot = lists.talkgroups.find((t) => t.id === home!.talkgroup)?.slot;
+    const ch = slot ? chans.find((c) => c.slot === slot) : undefined;
+    if (ch) audio.target.channel = ch.id;
+    audio.target.group = true;
+    audio.target.dst = home!.talkgroup;
+    saveTarget();
+  }
 
   const label = $derived(
     st === 'requesting' ? 'Requesting channel' : st === 'tx' ? 'On air' : st === 'hang' ? 'Channel held' : allowed ? 'Hold to talk' : 'Listen only',
@@ -90,6 +115,9 @@
       <span class="muted">To</span>
       <strong>{audio.target.group ? tgName(audio.target.dst) : radioLabel(audio.target.dst)}</strong>
       <span class="muted">{audio.target.group ? 'talkgroup' : 'private'} · {txChannel?.name ?? '–'}</span>
+      {#if returning}
+        <button class="small ghost" onclick={goHome} disabled={st !== 'idle'} title="Return now">Back to {tgName(home!.talkgroup)}{st === 'idle' && txChannel?.state === 'idle' ? ` in ${returnIn} s` : ''}</button>
+      {/if}
       <button class="small ghost change" onclick={() => (editTarget = true)} disabled={st !== 'idle' || !allowed}>Change</button>
     </div>
   {:else}
@@ -356,7 +384,8 @@
     left: 50%;
     bottom: 22px;
     transform: translateX(-50%);
-    white-space: nowrap;
+    width: max-content;
+    max-width: calc(100% - 24px);
     pointer-events: none;
     background: var(--panel);
     z-index: 1;

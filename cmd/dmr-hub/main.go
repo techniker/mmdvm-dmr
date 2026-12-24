@@ -10,11 +10,13 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"sixtopia.net/mmdvm-dmr/internal/announce"
 	"sixtopia.net/mmdvm-dmr/internal/app"
 	"sixtopia.net/mmdvm-dmr/internal/engine"
 	"sixtopia.net/mmdvm-dmr/internal/hub"
+	"sixtopia.net/mmdvm-dmr/internal/mqtt"
 	"sixtopia.net/mmdvm-dmr/internal/store"
 	"sixtopia.net/mmdvm-dmr/internal/sysutil"
 	"sixtopia.net/mmdvm-dmr/internal/tts"
@@ -76,9 +78,17 @@ func main() {
 	ann := announce.New(eng, tts.Default(), *dataDir, node.AnnounceConfig, node.Callsign, log)
 	h.SetAnnouncer(ann)
 	go ann.Run(ctx)
+	broker := mqtt.New(eng, ann, node.MQTTConfig, log)
+	h.SetMQTT(broker.Status)
+	mqttDone := make(chan struct{})
+	go func() { broker.Run(ctx); close(mqttDone) }()
 	sysutil.Notify("READY=1")
 	if err := web.Run(ctx, h, *httpAddr, log); err != nil {
 		log.Error("web server", "err", err)
 		os.Exit(1)
+	}
+	select { // tell the broker that this node goes away
+	case <-mqttDone:
+	case <-time.After(3 * time.Second):
 	}
 }

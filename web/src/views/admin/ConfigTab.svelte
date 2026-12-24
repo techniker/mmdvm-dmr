@@ -37,11 +37,28 @@
   }
   void load();
 
+  // Connection state of the saved MQTT settings.
+  let broker = $state<{ enabled: boolean; connected: boolean; error?: string } | null>(null);
+  $effect(() => {
+    const poll = () => api.get<typeof broker>('/api/mqtt').then((s) => (broker = s)).catch(() => (broker = null));
+    void poll();
+    const t = setInterval(poll, 3000);
+    return () => clearInterval(t);
+  });
+
+  // Talkgroups and announcements have their own pages: left out, so that
+  // this copy does not overwrite what was changed there in the meantime.
+  function outgoing(c: Cfg): Cfg {
+    const { announce: _a, ...rest } = c;
+    const { talkgroups: _t, ...dispatch } = rest.dispatch ?? {};
+    return { ...rest, dispatch };
+  }
+
   async function save() {
     if (!cfg) return;
     saving = true;
     try {
-      const r = await api.put<Cfg & { restartRequired?: boolean }>('/api/config', cfg);
+      const r = await api.put<Cfg & { restartRequired?: boolean }>('/api/config', outgoing(cfg));
       const saved = unwrap(r);
       if (saved) cfg = saved;
       original = JSON.stringify(cfg);
@@ -104,7 +121,7 @@
       const base = JSON.parse(original) as Cfg & { modemProfiles: Profile[] };
       base.modemProfiles = base.modemProfiles ?? [];
       mutate(base.modemProfiles);
-      const saved = unwrap(await api.put('/api/config', base)) as (Cfg & { modemProfiles: Profile[] }) | null;
+      const saved = unwrap(await api.put('/api/config', outgoing(base))) as (Cfg & { modemProfiles: Profile[] }) | null;
       const list = saved?.modemProfiles ?? base.modemProfiles;
       original = JSON.stringify({ ...base, ...(saved ?? {}) });
       (cfg as unknown as { modemProfiles: Profile[] }).modemProfiles = structuredClone(list);
@@ -429,6 +446,11 @@
                 <button type="submit" disabled={!newProfile.trim() || profileBusy}><Icon name="plus" size={18} /> Save current as profile</button>
               </form>
             </div>
+          {/if}
+          {#if s.custom === 'mqtt' && broker?.enabled}
+            <p class="intro" role="status">
+              {#if broker.connected}<span class="chip ok">Connected</span>{:else}<span class="chip warn">Not connected</span> {broker.error ?? 'Connecting'}{/if}
+            </p>
           {/if}
           {#if s.custom === 'profiles' && hat?.description}
             <p class="muted small fwline">

@@ -210,6 +210,7 @@ function callToHeard(c: Call): LastHeard {
     start: c.start,
     durationMs: c.durationMs,
     ber: c.ber,
+    origin: c.origin,
   };
 }
 
@@ -341,6 +342,11 @@ function handleEvent(type: string, data: unknown) {
       app.system = data as SystemStatus;
       break;
     }
+    case 'settings': {
+      void loadInfo();
+      if (can('viewer')) api.get<Talkgroup[]>('/api/talkgroups').then((l) => (lists.talkgroups = l)).catch(() => {});
+      break;
+    }
     case 'subscribers_deleted': {
       for (const id of data as number[]) {
         subscribers.delete(id);
@@ -361,6 +367,7 @@ function handleEvent(type: string, data: unknown) {
     case 'calls_deleted': {
       const gone = new Set(data as string[]);
       lists.lastHeard = lists.lastHeard.filter((x) => !x.id || !gone.has(x.id));
+      for (const [ch, c] of Object.entries(lists.liveCalls)) if (gone.has(c.id)) delete lists.liveCalls[ch];
       break;
     }
   }

@@ -255,6 +255,9 @@ type PlayRequest struct {
 	Channel string `json:"channel"`
 	Dst     uint32 `json:"dst"`
 	Group   bool   `json:"group"`
+	// Notify, if set, is told when the transmission starts ("onair"), when it
+	// is over ("done") or why it did not (fully) take place.
+	Notify func(state string, err error) `json:"-"`
 }
 
 // Play prepares the audio and transmits it in the background. It returns once
@@ -269,13 +272,20 @@ func (s *Service) Play(req PlayRequest, user string) (Playout, error) {
 		return Playout{}, errors.New("no channel available")
 	}
 	dur := time.Duration(len(frames)) * 20 * time.Millisecond
-	p := s.start(ch, label, req.File, req.Dst, req.Group, user, dur, frames, 60*time.Second)
+	p := s.startNotify(ch, label, req.File, req.Dst, req.Group, user, dur, frames, 60*time.Second, req.Notify)
 	s.e.Store().Audit(user, "announcement", ch, label)
 	return p, nil
 }
 
 // start runs a playout in the background and tracks it so it can be stopped.
 func (s *Service) start(ch, label, file string, dst uint32, group bool, user string, dur time.Duration, frames [][9]byte, wait time.Duration) Playout {
+	return s.startNotify(ch, label, file, dst, group, user, dur, frames, wait, nil)
+}
+
+func (s *Service) startNotify(ch, label, file string, dst uint32, group bool, user string, dur time.Duration, frames [][9]byte, wait time.Duration, notify func(string, error)) Playout {
+	if notify == nil {
+		notify = func(string, error) {}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &Playout{ID: store.NewID(), Label: label, File: file, Channel: ch, Dst: dst, Group: group, State: "waiting",
 		Queued: time.Now().UTC(), DurationMs: dur.Milliseconds(), User: user, cancel: cancel}
@@ -296,6 +306,7 @@ func (s *Service) start(ch, label, file string, dst uint32, group bool, user str
 			p.State, p.Started = "onair", &now
 			s.mu.Unlock()
 			s.publish()
+			notify("onair", nil)
 		})
 		s.mu.Lock()
 		delete(s.active, p.ID)
@@ -304,8 +315,12 @@ func (s *Service) start(ch, label, file string, dst uint32, group bool, user str
 		switch {
 		case errors.Is(err, context.Canceled):
 			s.log.Info("announcement stopped", "what", label)
+			notify("failed", errors.New("stopped"))
 		case err != nil:
 			s.log.Warn("announcement not transmitted", "what", label, "err", err)
+			notify("failed", err)
+		default:
+			notify("done", nil)
 		}
 	}()
 	return snap
@@ -366,8 +381,8 @@ func (s *Service) prepare(req PlayRequest) ([][9]byte, string, error) {
 	}
 	fr, err := s.e.EncodePCM(pcm)
 	label := req.Text
-	if len(label) > 40 {
-		label = label[:40] + "…"
+	if r := []rune(label); len(r) > 40 {
+		label = string(r[:40]) + "…"
 	}
 	return fr, "TTS " + label, err
 }

@@ -190,6 +190,7 @@
     grid-template-areas: 'banner' 'main';
   }
   main {
+    position: relative;
     grid-area: main;
     overflow: auto;
     min-width: 0;

@@ -20,6 +20,7 @@ import (
 	"sixtopia.net/mmdvm-dmr/internal/homebrew"
 	"sixtopia.net/mmdvm-dmr/internal/mmdvm"
 	"sixtopia.net/mmdvm-dmr/internal/model"
+	"sixtopia.net/mmdvm-dmr/internal/mqtt"
 	"sixtopia.net/mmdvm-dmr/internal/sysutil"
 )
 
@@ -381,15 +382,11 @@ func (n *Node) GetConfig() any {
 // PutConfig validates, saves and applies a new configuration.
 func (n *Node) PutConfig(raw json.RawMessage) (any, bool, error) {
 	n.mu.Lock()
-	next := n.cfg
+	prevKeys := n.cfg
 	n.mu.Unlock()
-	prevKeys := next
-	next.Dispatch.PrivacyKeys = nil // replaced as a whole by the request
-	if err := json.Unmarshal(raw, &next); err != nil {
+	var next Config
+	if err := sysutil.MergeJSON(prevKeys, raw, &next); err != nil {
 		return nil, false, err
-	}
-	if next.Dispatch.PrivacyKeys == nil {
-		next.Dispatch.PrivacyKeys = prevKeys.Dispatch.PrivacyKeys
 	}
 	keepPrivacyKeys(&prevKeys, &next)
 	if err := next.Validate(); err != nil {
@@ -539,6 +536,20 @@ func (n *Node) AnnounceConfig() announce.Config {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return n.cfg.Announce
+}
+
+// MQTTConfig returns the MQTT settings.
+func (n *Node) MQTTConfig() mqtt.Config {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.cfg.MQTT
+}
+
+// HomeTalkgroup is the talkgroup consoles return to after a call.
+func (n *Node) HomeTalkgroup() (tg uint32, afterSec int) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.cfg.Dispatch.HomeTalkgroup, n.cfg.Dispatch.HomeReturnSec
 }
 
 // Callsign returns the node callsign.

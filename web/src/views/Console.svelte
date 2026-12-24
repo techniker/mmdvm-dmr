@@ -12,6 +12,7 @@
   const chans = $derived(sortedChannels());
   let focusId = $state('');
   let follow = $state(true);
+  let picked = $state<number | undefined>(); // radio shown on top instead of the last caller
   let playMenu = $state<HTMLDetailsElement>();
 
   function closePlayMenu(e: PointerEvent) {
@@ -36,6 +37,11 @@
     return [...subscribers.values()]
       .filter((s) => !q || `${s.id} ${s.callsign ?? ''} ${s.name ?? ''} ${s.unit ?? ''}`.toLowerCase().includes(q))
       .sort((a, b) => Number(b.online) - Number(a.online) || (b.lastSeen ?? '').localeCompare(a.lastSeen ?? ''));
+  });
+
+  // The picked radio was removed from the directory.
+  $effect(() => {
+    if (picked !== undefined && !subscribers.has(picked)) picked = undefined;
   });
 
   function openMessage(id: number) {
@@ -112,14 +118,14 @@
         <label class="follow"><input type="checkbox" bind:checked={follow} /> Follow activity</label>
       </div>
       {#each chans as ch (ch.id)}
-        <ChannelStrip {ch} selected={focusId === ch.id} onselect={() => { focusId = ch.id; follow = false; }} />
+        <ChannelStrip {ch} selected={focusId === ch.id} onselect={() => { focusId = ch.id; follow = false; picked = undefined; }} />
       {:else}
         <div class="empty panel">No channels configured.</div>
       {/each}
     </section>
 
     <div class="center">
-      {#if focusId}<CallerPanel channelId={focusId} onmessage={openMessage} />{/if}
+      {#if focusId}<CallerPanel channelId={focusId} selected={picked} onmessage={openMessage} onclose={() => (picked = undefined)} />{/if}
       <section class="panel roster" aria-label="Radios">
         <header>
           <h2>Radios</h2>
@@ -128,15 +134,16 @@
         <div class="scroll">
           <ul class="rlist">
             {#each roster as s (s.id)}
-              <li>
+              <li class:picked={picked === s.id}>
                 <i class="dot" class:on={s.online} title={s.online ? 'Registered' : 'Not registered'}></i>
-                <div class="who">
-                  <div><strong>{radioLabel(s.id)}</strong> <span class="num muted">{s.id}</span></div>
-                  <div class="muted sub">
+                <button class="who" aria-pressed={picked === s.id} title="Show this radio on top, with all actions"
+                  onclick={() => (picked = picked === s.id ? undefined : s.id)}>
+                  <span><strong>{radioLabel(s.id)}</strong> {#if radioLabel(s.id) !== String(s.id)}<span class="num muted">{s.id}</span>{/if}{#if s.inhibited} <span class="inh">disabled</span>{/if}</span>
+                  <span class="muted sub">
                     {#if s.name || s.unit}<span>{s.name ?? ''}{s.unit ? `${s.name ? ', ' : ''}${s.unit}` : ''}</span>{/if}
                     <span class="num">{s.lastSeen ? fmtAge(s.lastSeen, app.now) : '–'}</span>
-                  </div>
-                </div>
+                  </span>
+                </button>
                 <div class="acts"><RadioActions radio={s.id} compact onmessage={openMessage} /></div>
               </li>
             {:else}
@@ -216,7 +223,7 @@
     z-index: 20;
     top: calc(100% + 6px);
     left: 0;
-    width: min(340px, 90vw);
+    width: min(340px, calc(100vw - var(--rail) - 2 * var(--gap) - 16px));
     padding: 12px;
     display: flex;
     flex-direction: column;
@@ -307,6 +314,7 @@
   /* Caller on top, the radio list takes the remaining height, the talk key
      sits at the bottom where a thumb reaches it. */
   .center {
+    position: relative;
     display: flex;
     flex-direction: column;
     gap: var(--gap);
@@ -336,6 +344,7 @@
     width: min(240px, 50%);
   }
   .roster .scroll {
+    position: relative;
     flex: 1;
     min-height: 0;
     overflow: auto;
@@ -359,6 +368,28 @@
   .who {
     flex: 1 1 180px;
     min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+    padding: 4px 6px;
+    text-align: left;
+    font-weight: 400;
+    background: none;
+    border-color: transparent;
+  }
+  .who:hover {
+    border-color: var(--line);
+  }
+  .rlist li.picked {
+    background: var(--raised);
+    box-shadow: inset 3px 0 0 var(--tx);
+  }
+  .inh {
+    margin-left: 8px;
+    color: var(--bad);
+    font-size: var(--fs-sm);
+    font-weight: 600;
   }
   .who strong {
     font-size: var(--fs-md);
@@ -401,7 +432,7 @@
   }
   @media (max-width: 860px) {
     .cols {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
     .strips {
       max-height: none;

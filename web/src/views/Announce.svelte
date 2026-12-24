@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from '../components/Icon.svelte';
+  import TargetPicker from '../components/TargetPicker.svelte';
   import { api } from '../lib/api';
   import { can, lists, onEvent, sortedChannels, toast, chanName } from '../lib/state.svelte';
 
@@ -63,7 +64,6 @@
 
   let cfg = $state<AnnCfg | null>(null);
   let saved = $state(''); // JSON of the schedule as stored on the node
-  let fullCfg: Record<string, unknown> | null = null;
   let savingCfg = $state(false);
   const editable = $derived(can('admin'));
   const dirty = $derived(!!cfg && JSON.stringify(cfg) !== saved);
@@ -158,8 +158,8 @@
       if (!channel && chans.length) channel = chans[0].id;
       if (!dst && lists.talkgroups.length) dst = lists.talkgroups[0].id;
       if (can('admin')) {
-        fullCfg = await api.get<Record<string, unknown>>('/api/config');
-        cfg = normalize((fullCfg.announce ?? {}) as Partial<AnnCfg>);
+        const full = await api.get<Record<string, unknown>>('/api/config');
+        cfg = normalize((full.announce ?? {}) as Partial<AnnCfg>);
       } else if (r.schedule) {
         cfg = normalize(r.schedule);
       }
@@ -276,12 +276,11 @@
   }
 
   async function saveCfg() {
-    if (!cfg || !fullCfg) return;
+    if (!cfg || !editable) return;
     savingCfg = true;
     try {
-      const next = { ...fullCfg, announce: cfg };
-      await api.put('/api/config', next);
-      fullCfg = next;
+      // Only this section: everything else may have changed since the page was opened.
+      await api.put('/api/config', { announce: cfg });
       saved = JSON.stringify(cfg);
       toast('Announcement schedule saved', 'ok');
     } catch (e) {
@@ -348,21 +347,7 @@
           {#each chans as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
         </select>
       </label>
-      <div class="seg" role="group" aria-label="Call type">
-        <button class:on={group} onclick={() => (group = true)}>Talkgroup</button>
-        <button class:on={!group} onclick={() => (group = false)}>Private</button>
-      </div>
-      {#if group && lists.talkgroups.length}
-        <label>Talkgroup
-          <select bind:value={dst}>
-            {#each lists.talkgroups as t (t.id)}<option value={t.id}>{t.name} ({t.id})</option>{/each}
-          </select>
-        </label>
-      {:else}
-        <label>{group ? 'Talkgroup ID' : 'Radio ID'}
-          <input type="number" min="1" max="16777215" bind:value={dst} class="num" />
-        </label>
-      {/if}
+      <TargetPicker bind:group bind:dst />
     </div>
   </section>
 
@@ -495,13 +480,7 @@
               <label>Every
                 <input type="number" min="1" max="1440" bind:value={p.intervalMin} class="num short" /> min
               </label>
-              <div class="seg" role="group" aria-label="Call type">
-                <button class:on={p.group} onclick={() => (p.group = true)}>Talkgroup</button>
-                <button class:on={!p.group} onclick={() => (p.group = false)}>Private</button>
-              </div>
-              <label>{p.group ? 'Talkgroup' : 'Radio'} ID
-                <input type="number" min="1" max="16777215" bind:value={p.dst} class="num" />
-              </label>
+              <TargetPicker bind:group={p.group} bind:dst={p.dst} />
               {#if blk.key === 'id'}
                 <label class="chk"><input type="checkbox" bind:checked={p.onlyAfterActivity} /> Only after traffic</label>
               {/if}
@@ -557,13 +536,7 @@
               </div>
             {/if}
             <div class="row">
-              <div class="seg" role="group" aria-label="Call type">
-                <button class:on={ev.group} onclick={() => (ev.group = true)}>Talkgroup</button>
-                <button class:on={!ev.group} onclick={() => (ev.group = false)}>Private</button>
-              </div>
-              <label>{ev.group ? 'Talkgroup' : 'Radio'} ID
-                <input type="number" min="1" max="16777215" bind:value={ev.dst} class="num" />
-              </label>
+              <TargetPicker bind:group={ev.group} bind:dst={ev.dst} />
               <label>Voice
                 <select bind:value={ev.voice}>
                   <option value="">Schedule default</option>
@@ -618,11 +591,6 @@
   .hint { margin: 0; font-size: var(--fs-sm); }
   fieldset { border: 1px solid var(--line-soft); border-radius: var(--r-md); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
   legend { padding: 0 6px; font-weight: 600; }
-  .seg { display: flex; }
-  .seg button { border-radius: 0; }
-  .seg button:first-child { border-radius: var(--r-md) 0 0 var(--r-md); }
-  .seg button:last-child { border-radius: 0 var(--r-md) var(--r-md) 0; }
-  .seg button.on { background: var(--accent); color: var(--on-accent, #fff); }
   label.button { flex-direction: row; align-items: center; gap: 6px; cursor: pointer; }
   label.disabled { opacity: 0.6; pointer-events: none; }
   .playing .files { padding: 12px; }

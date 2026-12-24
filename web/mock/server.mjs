@@ -269,7 +269,7 @@ let config =
     ? {
         node: { name: 'DEMO hotspot', callsign: 'DEMO', dmrId: 1900, latitude: CENTER.lat, longitude: CENTER.lon, location: 'Frankfurt am Main', description: 'Event dispatch hotspot' },
         modem: { port: '/dev/ttyAMA0', speed: 115200, rxFrequency: 433625000, txFrequency: 433625000, rxOffset: 0, txOffset: 0, rfLevel: 100, rxLevel: 50, txLevel: 50, colorCode: 1, duplex: true, pocsag: true, rxInvert: false, txInvert: true, pttInvert: false, txDelay: 100 },
-        dispatch: { dispatcherId: DISPATCHER_ID, hangTimeMs: 3000, pttTimeoutSec: 120, arsEnabled: true, locatePeriodSec: 0, talkgroups: [9, 100, 110, 200], privacyKeys: [] },
+        dispatch: { dispatcherId: DISPATCHER_ID, hangTimeMs: 3000, pttTimeoutSec: 120, homeTalkgroup: 0, homeReturnSec: 15, arsEnabled: true, locatePeriodSec: 0, talkgroups: [9, 100, 110, 200], privacyKeys: [] },
         paging: { frequencies: PAGING_FREQS, pagers: PAGERS },
         announce: ANNOUNCE,
         uplink: { enabled: false, address: '10.66.0.1', port: 62031, password: '', options: '' },
@@ -277,12 +277,14 @@ let config =
         display: { enabled: true, driver: 'ssd1306', i2cBus: 1, address: 60, rotate: false, dimAfterSec: 60 },
         leds: { enabled: true, hub: 5, rx: 6, tx: 13, alarm: 19 },
         web: { publicDashboard: process.env.MOCK_PUBLIC !== '0' },
+        mqtt: { enabled: false, broker: '', username: '', password: '', topic: 'dmr', tlsInsecure: false },
       }
     : {
         node: { name: 'Demo dispatch hub', dispatcherId: DISPATCHER_ID },
         homebrew: { listen: ':62031', password: 'passw0rd', peers: [...peers.values()].map((p) => ({ id: p.id, password: '', name: p.callsign })) },
-        dispatch: { hangTimeMs: 3000, pttTimeoutSec: 120, talkgroups: [9, 100, 110, 200], privacyKeys: [] },
+        dispatch: { hangTimeMs: 3000, pttTimeoutSec: 120, homeTalkgroup: 0, homeReturnSec: 15, talkgroups: [9, 100, 110, 200], privacyKeys: [] },
         web: { publicDashboard: process.env.MOCK_PUBLIC !== '0' },
+        mqtt: { enabled: false, broker: '', username: '', password: '', topic: 'dmr', tlsInsecure: false },
       };
 const hangMs = () => config.dispatch.hangTimeMs ?? 3000;
 
@@ -794,8 +796,10 @@ route('GET', '/api/info', null, (req, res, { user }) =>
     publicDashboard: !!config.web.publicDashboard,
     features: MODE === 'edge' ? { vocoder: true, wifi: true, rf: true, pocsag: true, peers: false, uplink: true } : { vocoder: true, wifi: false, rf: false, peers: true, uplink: false },
     user,
+    home: { talkgroup: user ? config.dispatch.homeTalkgroup : 0, afterSec: config.dispatch.homeReturnSec },
   }),
 );
+route('GET', '/api/mqtt', 'admin', (req, res) => send(res, 200, { enabled: config.mqtt.enabled, connected: config.mqtt.enabled }));
 route('POST', '/api/setup', null, async (req, res) => {
   if (users.size) return err(res, 409, 'setup already done');
   const b = await readBody(req);
@@ -956,6 +960,7 @@ route('PUT', '/api/talkgroups', 'admin', async (req, res) => {
   const b = await readBody(req);
   if (!Array.isArray(b)) return err(res, 400, 'array expected');
   talkgroups = b.map((t) => ({ id: Number(t.id), name: String(t.name ?? ''), slot: t.slot ? Number(t.slot) : undefined, monitored: !!t.monitored }));
+  emit('settings', null);
   send(res, 200, talkgroups);
 });
 
@@ -965,9 +970,11 @@ route('GET', '/api/config', 'admin', (req, res) => send(res, 200, config));
 route('PUT', '/api/config', 'admin', async (req, res) => {
   const b = await readBody(req);
   if (!b || typeof b !== 'object') return err(res, 400, 'object expected');
-  const restartRequired = JSON.stringify(b.modem) !== JSON.stringify(config.modem) || b.node?.dmrId !== config.node?.dmrId || b.homebrew?.listen !== config.homebrew?.listen;
-  config = b;
+  const restartRequired = (b.modem && JSON.stringify(b.modem) !== JSON.stringify(config.modem)) || (b.node && b.node.dmrId !== config.node?.dmrId) || (b.homebrew && b.homebrew.listen !== config.homebrew?.listen);
+  const merge = (o, p) => { for (const [k, v] of Object.entries(p)) o[k] = v && typeof v === 'object' && !Array.isArray(v) && o[k] && typeof o[k] === 'object' ? merge({ ...o[k] }, v) : v; return o; };
+  config = merge({ ...config }, b);
   log('INFO', 'config saved');
+  emit('settings', null);
   send(res, 200, restartRequired ? { ...config, restartRequired: true } : config);
 });
 

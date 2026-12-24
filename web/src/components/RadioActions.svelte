@@ -2,9 +2,9 @@
   import Icon from './Icon.svelte';
   import type { Command, CommandType } from '../lib/types';
   import { api } from '../lib/api';
-  import { app, can, commands, subscribers, toast } from '../lib/state.svelte';
+  import { app, can, channels, commands, radioLabel, subscribers, toast } from '../lib/state.svelte';
   import { audio, saveTarget } from '../lib/audio/engine.svelte';
-  import { fmtAge } from '../lib/format';
+  import { ageMs, fmtAge } from '../lib/format';
 
   let {
     radio,
@@ -17,16 +17,25 @@
 
   const mine = $derived([...commands.values()].filter((c) => c.target === radio).sort((a, b) => b.ts.localeCompare(a.ts)));
   // Latest command of the given types for this radio (mine is newest first).
+  // Old results say nothing about the radio now.
   function lastOf(types: CommandType[]): Command | undefined {
-    return mine.find((c) => types.includes(c.type));
+    const c = mine.find((c) => types.includes(c.type));
+    return c && ageMs(c.updated, app.now) < 24 * 3600_000 ? c : undefined;
   }
   const tracking = $derived.by(() => {
-    const c = mine.find((c) => c.type === 'locate_periodic' || c.type === 'locate_stop');
-    return !!c && c.type === 'locate_periodic' && c.state !== 'failed' && c.state !== 'timeout';
+    // A start or stop the radio did not confirm changes nothing.
+    const c = mine.find((c) => (c.type === 'locate_periodic' || c.type === 'locate_stop') && c.state !== 'failed' && c.state !== 'timeout');
+    return c?.type === 'locate_periodic';
   });
   const allowed = $derived(can('dispatcher'));
   const admin = $derived(can('admin'));
   const inhibited = $derived(!!subscribers.get(radio)?.inhibited);
+
+  // Disable or Enable without an answer: the operator must know what that means.
+  const unanswered = $derived.by(() => {
+    const c = lastOf(['inhibit', 'uninhibit']);
+    return c?.state === 'timeout';
+  });
 
   const LABEL: Record<CommandType, string> = {
     radio_check: 'Radio check',
@@ -69,15 +78,23 @@
   }
 
   function control(type: 'inhibit' | 'uninhibit' | 'remote_monitor') {
+    const cs = radioLabel(radio);
+    const who = cs === String(radio) ? cs : `${cs} (${radio})`;
     const ask = {
-      inhibit: `Disable radio ${radio} over the air? It can then neither transmit nor receive, not even an emergency call, until it is enabled again from here or with the programming software.`,
-      uninhibit: `Enable radio ${radio} over the air?`,
-      remote_monitor: `Open the microphone of radio ${radio}? The radio transmits what is heard around it, without telling its user. Only do this where you are allowed to.`,
+      inhibit: `Disable radio ${who} over the air? It can then neither transmit nor receive, not even an emergency call, until it is enabled again from here or with the programming software.`,
+      uninhibit: `Enable radio ${who} over the air?`,
+      remote_monitor: `Open the microphone of radio ${who}? The radio transmits what is heard around it, without telling its user. Only do this where you are allowed to.`,
     }[type];
     if (confirm(ask)) run(type);
   }
 
   function callPrivate() {
+    if (audio.ptt.state !== 'idle') {
+      toast('Finish the current transmission first', 'warn');
+      return;
+    }
+    const last = subscribers.get(radio)?.lastChannel;
+    if (last && channels.has(last)) audio.target.channel = last;
     audio.target.group = false;
     audio.target.dst = radio;
     saveTarget();
@@ -166,21 +183,29 @@
     </div>
     <div class="act">
       <button class="small" class:danger={!inhibited} disabled={busy !== null} onclick={() => control('inhibit')} title="Disable the radio over the air">
-        Disable<span class="sr-only">radio</span>
+        <Icon name="ban" size={18} />Disable<span class="sr-only"> radio</span>
       </button>
       {@render status(['inhibit'])}
     </div>
     <div class="act">
       <button class="small" class:primary={inhibited} disabled={busy !== null} onclick={() => control('uninhibit')} title="Enable the radio over the air">
-        Enable<span class="sr-only">radio</span>
+        <Icon name="power" size={18} />Enable<span class="sr-only"> radio</span>
       </button>
       {@render status(['uninhibit'])}
     </div>
   {/if}
 </div>
-{#if inhibited}<p class="off" role="status">This radio is disabled.</p>{/if}
+{#if admin && unanswered && !compact}
+  <p class="hint" role="status">No answer to the last Disable or Enable, so its effect is unknown. The radio must allow being disabled in its programming.</p>
+{/if}
+{#if inhibited && !compact}<p class="off" role="status">This radio is disabled.</p>{/if}
 
 <style>
+  .hint {
+    margin: 6px 0 0;
+    font-size: var(--fs-sm);
+    color: var(--warn);
+  }
   .off {
     margin: 6px 0 0;
     font-size: var(--fs-sm);
@@ -194,6 +219,7 @@
     align-items: flex-start;
   }
   .act {
+    position: relative; /* keeps the hidden labels inside */
     display: inline-flex;
     flex-direction: column;
     align-items: center;
