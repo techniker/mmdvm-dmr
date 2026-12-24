@@ -489,7 +489,7 @@
               {#if wifiStatus}
                 <p class="muted small">
                   <Icon name="wifi" size={18} />
-                  {wifiStatus.mode === 'ap' ? `Access point mode (${wifiStatus.ssid})` : `Connected to ${wifiStatus.ssid}`}, {wifiStatus.ip}{wifiStatus.signal !== undefined ? `, signal ${wifiStatus.signal} %` : ''}
+                  {wifiStatus.mode === 'lan' ? 'Connected by LAN cable' : wifiStatus.mode === 'ap' ? `Access point mode (${wifiStatus.ssid})` : `Connected to ${wifiStatus.ssid}`}, {wifiStatus.ip}{wifiStatus.mode !== 'lan' && wifiStatus.signal !== undefined ? `, signal ${wifiStatus.signal} %` : ''}
                 </p>
               {/if}
               <table class="grid">

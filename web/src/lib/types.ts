@@ -4,6 +4,8 @@ export type Mode = 'edge' | 'hub';
 export interface User {
   username: string;
   role: Role;
+  /** Factory password still in use: only POST /api/password is allowed. */
+  mustChangePassword?: boolean;
 }
 
 export interface Features {
@@ -209,7 +211,7 @@ export interface WifiNetwork {
 }
 
 export interface WifiStatus {
-  mode: 'client' | 'ap';
+  mode: 'client' | 'ap' | 'lan' | 'unknown';
   ssid: string;
   ip: string;
   signal?: number;

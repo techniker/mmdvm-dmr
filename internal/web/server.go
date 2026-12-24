@@ -111,7 +111,18 @@ func (e httpError) Error() string { return e.msg }
 
 func errCode(code int, msg string) error { return httpError{code, msg} }
 
+// user returns the signed-in user. An account that still has the factory
+// password counts as not signed in, so every handler refuses it by default;
+// the few that must serve it (info, password change) use session instead.
 func (s *Server) user(r *http.Request) *model.User {
+	u := s.session(r)
+	if u != nil && u.MustChangePassword {
+		return nil
+	}
+	return u
+}
+
+func (s *Server) session(r *http.Request) *model.User {
 	ck, err := r.Cookie("sid")
 	if err != nil {
 		return nil
@@ -211,6 +222,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/info", s.api("", s.info))
 	m.HandleFunc("POST /api/setup", s.api("", s.setup))
 	m.HandleFunc("POST /api/login", s.api("", s.login))
+	m.HandleFunc("POST /api/password", s.api("", s.firstPassword))
 	m.HandleFunc("POST /api/logout", s.api("", s.logout))
 	m.HandleFunc("GET /api/public/status", s.api("public", s.publicStatus))
 
@@ -504,13 +516,13 @@ func (s *Server) routes() {
 	m.Handle("/", s.static())
 }
 
-func (s *Server) info(w http.ResponseWriter, r *http.Request, u *model.User) (any, error) {
+func (s *Server) info(w http.ResponseWriter, r *http.Request, _ *model.User) (any, error) {
 	return map[string]any{
 		"mode": s.node.Mode(), "name": s.node.Name(), "version": Version,
 		"setupRequired":   s.st.UserCount() == 0,
 		"publicDashboard": s.node.PublicDashboard(),
 		"features":        s.node.Features(),
-		"user":            u,
+		"user":            s.session(r),
 	}, nil
 }
 
@@ -539,6 +551,39 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request, _ *model.User) (a
 	s.setCookie(w, r, sid, 30*24*3600)
 	s.st.Audit(req.Username, "setup", "", "")
 	return model.User{Username: req.Username, Role: "admin"}, nil
+}
+
+// firstPassword replaces the factory password of a fresh device.
+func (s *Server) firstPassword(w http.ResponseWriter, r *http.Request, _ *model.User) (any, error) {
+	var req struct{ Password string }
+	if err := decode(r, &req); err != nil {
+		return nil, err
+	}
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	u := s.session(r)
+	if u == nil {
+		return nil, errCode(401, "login required")
+	}
+	if !u.MustChangePassword {
+		return nil, errCode(409, "the default password was already changed")
+	}
+	if req.Password == "" {
+		return nil, errCode(400, "password required")
+	}
+	if err := s.st.PutUser(u.Username, req.Password, u.Role); err != nil {
+		return nil, err
+	}
+	// Anyone else who signed in with the well-known password is out.
+	ck, err := r.Cookie("sid")
+	if err != nil {
+		return nil, err
+	}
+	if err := s.st.DeleteOtherSessions(u.Username, ck.Value); err != nil {
+		return nil, err
+	}
+	s.st.Audit(u.Username, "first_password", u.Username, "")
+	return model.User{Username: u.Username, Role: u.Role}, nil
 }
 
 func clientIP(r *http.Request) string {

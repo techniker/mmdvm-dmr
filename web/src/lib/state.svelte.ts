@@ -293,7 +293,7 @@ function handleEvent(type: string, data: unknown) {
       const c = data as Call;
       delete lists.liveCalls[c.channel];
       const lh = callToHeard(c);
-      lists.lastHeard = [lh, ...lists.lastHeard.filter((x) => x.start !== lh.start || x.src !== lh.src)].slice(0, 50);
+      lists.lastHeard = [lh, ...lists.lastHeard.filter((x) => x.start !== lh.start || x.src !== lh.src || x.channel !== lh.channel)].slice(0, 50);
       app.stats.callsToday += 1;
       break;
     }

@@ -32,6 +32,8 @@ func main() {
 	httpAddr := flag.String("http", app.Env("DMR_HTTP_LISTEN", ":80"), "HTTP listen address (redirects to HTTPS)")
 	httpsAddr := flag.String("https", app.Env("DMR_HTTPS_LISTEN", ":443"), "HTTPS listen address")
 	plainOnly := flag.Bool("insecure-http", false, "serve plain HTTP only on -http (development)")
+	defaultLogin := flag.Bool("default-login", app.Env("DMR_DEFAULT_LOGIN", "0") == "1",
+		"create the factory login admin/admin when no account exists (must be changed at first login)")
 	debug := flag.Bool("debug", false, "debug logging")
 	showVersion := flag.Bool("version", false, "print version")
 	flag.Parse()
@@ -80,6 +82,13 @@ func main() {
 				}
 			}
 			log.Info("provisioning imported")
+		}
+	}
+
+	// After provisioning, so a provisioned admin account takes precedence.
+	if *defaultLogin {
+		if err := st.EnsureDefaultLogin(); err != nil {
+			log.Error("default login", "err", err)
 		}
 	}
 

@@ -1,15 +1,16 @@
 # Architecture and status
 
-Status: 2026-12-16, version 0.1.38. In field test on a Zero 2 W with an MMDVM_HS hat and MOTOTRBO radios (DP4801e, R7).
+Status: 2026-12-24, version 0.1.39. Running on a Raspberry Pi 4 and in field test on a Zero 2 W, both with an MMDVM_HS hat; MOTOTRBO radios (DP4801e, R7).
 
 ## Decisions
 
 | Topic | Decision | Why |
 |---|---|---|
-| Edge hardware | Raspberry Pi Zero 2 W, 32-bit Raspberry Pi OS Lite (Trixie, armhf) | 4 cores for local transcoding; the md380 vocoder needs ARMv7 Thumb-2 (not available on Zero W) |
+| Edge hardware | Raspberry Pi 4 or Zero 2 W, 32-bit Raspberry Pi OS Lite (Trixie, armhf) | 4 cores for local transcoding; the md380 vocoder needs ARMv7 Thumb-2 (not available on Zero W) |
+| First login | `admin`/`admin` on a fresh image, shown on the OLED, locked until changed | Set up without a second device; the well-known password never reaches the transmitter |
 | Modem host | Own Go implementation (`internal/mmdvm`), no MMDVMHost | Full control of framing, data and CSBK paths, one process |
 | Local function | Complete dispatcher on the Pi (console, PTT, audio, data, recordings) | Works without hub; hub is optional |
-| Vocoder | md380 firmware vocoder (DVSI AMBE+2 code), helper process per stream | Best available software AMBE+2; private project |
+| Vocoder | md380 firmware vocoder (DVSI AMBE+2 code), helper process per stream | Best available software AMBE+2; firmware is fetched at build time, never committed |
 | Recording | Raw AMBE (27 bytes / 60 ms) + metadata in SQLite; WAV rendered on demand and cached | Bit-exact, tiny, no CPU while recording |
 | Storage | SQLite WAL on both nodes | One binary, no database server, robust on SD |
 | Web | One Svelte SPA embedded in both binaries; WebSocket events + PCM audio | Same UI for edge and hub |
@@ -47,6 +48,8 @@ browser mic ─► audio WS ─► PTT session ─► vocoder encode ─► Voic
 6. Emergency alarm from a real radio: it keeps retrying until an operator acknowledges, then must stop (if not, swap the ID order in `ackEmergencyAlarmLocked`).
 7. IMPRES battery: enable over-the-air battery management in CPS, check registration and percent.
 8. Pull power during a config save; drop Wi-Fi while transmitting; two radios back to back.
+
+9. Pi 4 (runs with the hat): measure vocoder throughput under the 64-bit kernel.
 
 ## Known gaps
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the dmr-edge microSD image (Raspberry Pi Zero 2 W, Pi OS Lite armhf).
+# Build the dmr-edge microSD image (Raspberry Pi 4 and Zero 2 W, Pi OS Lite armhf).
 #
 # Requirements: bash and Docker (privileged containers). Runs on macOS and Linux.
 #
@@ -53,9 +53,12 @@ OUT_NAME="dmr-edge-${DMR_VERSION}-${BUILD_DATE}"
 
 # ------------------------------------------------------------------ credentials
 generated=0
+expire=0
 if [ -z "$ADMIN_PASSWORD" ]; then
 	ADMIN_PASSWORD="$(set +o pipefail; LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom 2>/dev/null | head -c 16)"
 	generated=1
+elif [ "$ADMIN_PASSWORD" = admin ]; then
+	expire=1 # well-known password: force a change at the first console login
 fi
 
 echo "==> Tools container"
@@ -106,7 +109,7 @@ docker run --rm --privileged \
 	-e PIOS_URL="$PIOS_URL" -e PIOS_SHA256="$PIOS_SHA256" \
 	-e OUT_NAME="$OUT_NAME" -e DMR_VERSION="$DMR_VERSION" -e BUILD_DATE="$BUILD_DATE" \
 	-e HOSTNAME_DEFAULT="$HOSTNAME_DEFAULT" -e WIFI_COUNTRY="$WIFI_COUNTRY" -e TIMEZONE="$TIMEZONE" \
-	-e ADMIN_USER="$ADMIN_USER" -e ADMIN_HASH="$ADMIN_HASH" -e ENABLE_SSH="$ENABLE_SSH" \
+	-e ADMIN_USER="$ADMIN_USER" -e ADMIN_HASH="$ADMIN_HASH" -e ADMIN_EXPIRE="$expire" -e ENABLE_SSH="$ENABLE_SSH" \
 	-e SWAP_MECHANISM="$SWAP_MECHANISM" -e HEADLESS="$HEADLESS" -e XZ_LEVEL="$XZ_LEVEL" \
 	-e TTS="$TTS" -e HATFW_VERSION="$HATFW_VERSION" \
 	-e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
@@ -119,7 +122,8 @@ cat > "$cred" <<EOF
 dmr-edge image $OUT_NAME
 hostname:        $HOSTNAME_DEFAULT  (mDNS: $HOSTNAME_DEFAULT.local, web UI https://$HOSTNAME_DEFAULT.local)
 console login:   $ADMIN_USER
-password:        $ADMIN_PASSWORD
+password:        $ADMIN_PASSWORD$([ $expire = 1 ] && echo '  (must be changed at the first login)')
+web login:       admin / admin  (must be changed at the first login; not created if provisioning sets an admin)
 ssh:             $([ "$ENABLE_SSH" = 1 ] && echo enabled || echo "disabled (empty file 'ssh' on the boot partition enables it)")
 EOF
 chmod 600 "$cred"

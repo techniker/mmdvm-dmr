@@ -20,6 +20,7 @@ import { WebSocketServer } from 'ws';
 const PORT = Number(process.env.PORT ?? 8787);
 const MODE = process.env.MOCK_MODE === 'hub' ? 'hub' : 'edge';
 const EMERGENCY_SEC = Number(process.env.MOCK_EMERGENCY_SEC ?? 90);
+const VERSION = '0.1.39';
 const DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist');
 
 const now = () => Date.now();
@@ -31,7 +32,8 @@ const uid = (p) => `${p}${Date.now().toString(36)}${crypto.randomBytes(3).toStri
 const bootTime = now();
 
 // ---------------------------------------------------------------------------
-// Static data
+// Static data. Names, unit labels and IDs are fictional; no real callsigns here,
+// because the README screenshots are taken from this server.
 
 const users = new Map(
   process.env.MOCK_SETUP === '1'
@@ -44,7 +46,7 @@ const users = new Map(
 );
 const sessions = new Map(); // sid -> username
 
-const DISPATCHER_ID = 2629001;
+const DISPATCHER_ID = 1000;
 let talkgroups = [
   { id: 9, name: 'Local', slot: 2, monitored: true },
   { id: 100, name: 'Operations', monitored: true },
@@ -56,18 +58,18 @@ const tgName = (id) => talkgroups.find((t) => t.id === id)?.name ?? `TG ${id}`;
 
 const CENTER = { lat: 50.1109, lon: 8.6821 };
 const RADIO_SEED = [
-  [2620101, 'DO7RKS', 'Rike Sommer', 'Team North', 'motorola'],
-  [2620102, 'DL3MXF', 'Max Fiedler', 'Team North', 'motorola'],
-  [2620103, 'DK5PLA', 'Paula Lang', 'Team South', 'hytera'],
-  [2620104, 'DB1TOM', 'Tom Becker', 'Team South', 'motorola'],
-  [2620105, 'DG2ANN', 'Anna Weiss', 'Medical 1', 'motorola'],
-  [2620106, 'DO1JKR', 'Jakob Krause', 'Medical 1', 'generic'],
-  [2620107, 'DL8EVA', 'Eva Hartmann', 'Logistics', 'hytera'],
-  [2620108, 'DJ4BEN', 'Ben Schulz', 'Logistics', 'motorola'],
-  [2620109, 'DM6LIS', 'Lisa Vogel', 'Command', 'motorola'],
-  [2620110, 'DC9OLI', 'Oliver Roth', 'Team East', 'generic'],
-  [2620111, 'DO4MIA', 'Mia Kraus', 'Team East', 'motorola'],
-  [2620112, 'DL2NOR', 'Nora Busch', 'Team West', 'hytera'],
+  [1001, 'NORTH 1', 'Rike Sommer', 'Team North', 'motorola'],
+  [1002, 'NORTH 2', 'Max Fiedler', 'Team North', 'motorola'],
+  [1003, 'SOUTH 1', 'Paula Lang', 'Team South', 'hytera'],
+  [1004, 'SOUTH 2', 'Tom Becker', 'Team South', 'motorola'],
+  [1005, 'MEDIC 1', 'Anna Weiss', 'Medical 1', 'motorola'],
+  [1006, 'MEDIC 2', 'Jakob Krause', 'Medical 1', 'generic'],
+  [1007, 'LOGI 1', 'Eva Hartmann', 'Logistics', 'hytera'],
+  [1008, 'LOGI 2', 'Ben Schulz', 'Logistics', 'motorola'],
+  [1009, 'COMMAND', 'Lisa Vogel', 'Command', 'motorola'],
+  [1010, 'EAST 1', 'Oliver Roth', 'Team East', 'generic'],
+  [1011, 'EAST 2', 'Mia Kraus', 'Team East', 'motorola'],
+  [1012, 'WEST 1', 'Nora Busch', 'Team West', 'hytera'],
 ];
 
 const subscribers = new Map();
@@ -92,7 +94,7 @@ for (const [id, callsign, name, unit, vendor] of RADIO_SEED) {
     lon -= (Math.sin((heading * Math.PI) / 180) * d) / (111.32 * Math.cos((lat * Math.PI) / 180));
     hist.unshift({ id, ts: iso(now() - i * 300_000), lat: +lat.toFixed(6), lon: +lon.toFixed(6), source: 'lrrp' });
   }
-  const ageMin = id === 2620110 ? 95 : id === 2620112 ? 30 : rint(0, 8);
+  const ageMin = id === 1010 ? 95 : id === 1012 ? 30 : rint(0, 8);
   const last = { id, ts: iso(now() - ageMin * 60_000), lat: w.lat, lon: w.lon, speedKmh: +w.speed.toFixed(1), heading: Math.round(w.heading), accuracyM: rint(3, 15), source: vendor === 'hytera' ? 'hytera' : 'lrrp' };
   hist.push(last);
   positions.set(id, hist);
@@ -102,7 +104,7 @@ for (const [id, callsign, name, unit, vendor] of RADIO_SEED) {
     name,
     unit,
     vendor,
-    notes: id === 2620105 ? 'Carries AED kit' : undefined,
+    notes: id === 1005 ? 'Carries AED kit' : undefined,
     online: ageMin < 60,
     lastSeen: last.ts,
     lastChannel: undefined,
@@ -111,7 +113,7 @@ for (const [id, callsign, name, unit, vendor] of RADIO_SEED) {
   });
 }
 // One radio with no position at all.
-subscribers.set(2620113, { id: 2620113, callsign: 'DO9NEW', name: 'Spare radio', unit: 'Pool', vendor: 'motorola', online: false });
+subscribers.set(1013, { id: 1013, callsign: 'SPARE', name: 'Spare radio', unit: 'Pool', vendor: 'motorola', online: false });
 
 // ---------------------------------------------------------------------------
 // Channels / peers
@@ -123,14 +125,14 @@ function addChannel(id, name, node, slot, online = true) {
   channels.set(id, { id, idx: idx++, name, node, slot, state: 'idle', online, rssi: undefined, ber: undefined });
 }
 if (MODE === 'edge') {
-  addChannel('edge:1', 'TS1 Local', 'DB0SXT', 1);
-  addChannel('edge:2', 'TS2 Ops', 'DB0SXT', 2);
+  addChannel('edge:1', 'TS1 Local', 'DEMO', 1);
+  addChannel('edge:2', 'TS2 Ops', 'DEMO', 2);
 } else {
   const P = [
-    [3101, 'DB0NRD', '10.66.0.11:62031', true, [1, 2], 438.8],
-    [3102, 'DB0STH', '10.66.0.12:62031', true, [2], 439.1],
-    [3103, 'DB0WST', '10.66.0.13:62031', false, [2], 438.6],
-    [3104, 'DM0OST', '10.66.0.14:62031', true, [1, 2], 439.4],
+    [3101, 'NORTH', '10.66.0.11:62031', true, [1, 2], 438.8],
+    [3102, 'SOUTH', '10.66.0.12:62031', true, [2], 439.1],
+    [3103, 'WEST', '10.66.0.13:62031', false, [2], 438.6],
+    [3104, 'EAST', '10.66.0.14:62031', true, [1, 2], 439.4],
   ];
   for (const [id, cs, addr, online, slots, mhz] of P) {
     peers.set(id, {
@@ -142,7 +144,7 @@ if (MODE === 'edge') {
       rxFreq: Math.round(mhz * 1e6),
       txFreq: Math.round(mhz * 1e6),
       slots: slots.length,
-      software: 'MMDVM_HS_Hat 1.6.1 / dmr-edge 0.1.0',
+      software: 'MMDVM_HS_Hat 1.6.1 / dmr-edge 0.1.39',
       lastPing: iso(now() - (online ? 2000 : 3 * 3600_000)),
     });
     for (const s of slots) addChannel(`${id}:${s}`, `${cs} TS${s}`, cs, s, online);
@@ -195,14 +197,14 @@ seedCalls();
 const messages = new Map();
 function seedMessages() {
   const texts = [
-    [2620101, 'in', 'Arrived at checkpoint 3'],
-    [2620101, 'out', 'Copy. Hold position until 14:30'],
-    [2620101, 'in', 'Holding'],
-    [2620105, 'in', 'Need 2 more stretchers at gate B'],
-    [2620105, 'out', 'Logistics is on the way, ETA 5 min'],
-    [2620107, 'out', 'Please confirm water delivery count'],
-    [2620107, 'in', '48 crates delivered'],
-    [2620103, 'out', 'Radio check, reply OK'],
+    [1001, 'in', 'Arrived at checkpoint 3'],
+    [1001, 'out', 'Copy. Hold position until 14:30'],
+    [1001, 'in', 'Holding'],
+    [1005, 'in', 'Need 2 more stretchers at gate B'],
+    [1005, 'out', 'Logistics is on the way, ETA 5 min'],
+    [1007, 'out', 'Please confirm water delivery count'],
+    [1007, 'in', '48 crates delivered'],
+    [1003, 'out', 'Radio check, reply OK'],
   ];
   let t = now() - 3 * 3600_000;
   for (const [radio, dir, text] of texts) {
@@ -215,8 +217,8 @@ function seedMessages() {
       dst: dir === 'in' ? DISPATCHER_ID : radio,
       group: false,
       text,
-      state: dir === 'in' ? 'received' : radio === 2620103 ? 'failed' : 'delivered',
-      attempts: radio === 2620103 ? 3 : 1,
+      state: dir === 'in' ? 'received' : radio === 1003 ? 'failed' : 'delivered',
+      attempts: radio === 1003 ? 3 : 1,
       ts: iso(t),
       updated: iso(t + 4000),
       dispatcher: dir === 'out' ? 'disp' : undefined,
@@ -236,19 +238,40 @@ function log(level, msg) {
   logLines.push(line);
   if (logLines.length > 3000) logLines.shift();
 }
-log('INFO', `dmr-${MODE} 0.1.0 starting (mock)`);
+log('INFO', `dmr-${MODE} ${VERSION} starting (mock)`);
 log('INFO', MODE === 'edge' ? 'modem: MMDVM_HS_Hat v1.6.1 on /dev/ttyAMA0, 433.625 MHz CC1' : 'homebrew: listening on :62031');
 log('WARN', 'ntp: clock not yet synchronised, using RTC');
 
 // ---------------------------------------------------------------------------
 // Config
 
+const PAGING_FREQS = [
+  { name: 'Site paging', frequency: 433_650_000 },
+  { name: 'Backup', frequency: 433_675_000 },
+];
+const PAGERS = [
+  { name: 'Medical on call', ric: 120001, kind: 'alpha', function: 3, frequency: 0 },
+  { name: 'Technical on call', ric: 120002, kind: 'alpha', function: 3, frequency: 0 },
+  { name: 'Gate B', ric: 120010, kind: 'numeric', function: 0, frequency: 433_675_000 },
+];
+const ANNOUNCE = {
+  voice: 'demo-en',
+  channel: '',
+  id: { enabled: true, intervalMin: 15, text: 'Demo dispatch', dst: 9, group: true, onlyAfterActivity: true },
+  clock: { enabled: false, intervalMin: 60, text: 'The time is {time}', dst: 9, group: true },
+  events: [
+    { id: 'ev1', name: 'Shift change', enabled: true, text: 'Shift change in ten minutes.', voice: '', dst: 100, group: true, repeat: 'daily', time: '13:50', days: [1, 2, 3, 4, 5] },
+  ],
+};
+
 let config =
   MODE === 'edge'
     ? {
-        node: { name: 'DB0SXT hotspot', callsign: 'DB0SXT', dmrId: 2620900, latitude: CENTER.lat, longitude: CENTER.lon, location: 'Frankfurt am Main', description: 'Event dispatch hotspot' },
-        modem: { port: '/dev/ttyAMA0', speed: 115200, rxFrequency: 433625000, txFrequency: 433625000, rxOffset: 0, txOffset: 0, rfLevel: 100, rxLevel: 50, txLevel: 50, colorCode: 1, duplex: true, rxInvert: false, txInvert: true, pttInvert: false, txDelay: 100 },
-        dispatch: { dispatcherId: DISPATCHER_ID, hangTimeMs: 3000, pttTimeoutSec: 120, arsEnabled: true, locatePeriodSec: 0, talkgroups: [9, 100, 110, 200] },
+        node: { name: 'DEMO hotspot', callsign: 'DEMO', dmrId: 1900, latitude: CENTER.lat, longitude: CENTER.lon, location: 'Frankfurt am Main', description: 'Event dispatch hotspot' },
+        modem: { port: '/dev/ttyAMA0', speed: 115200, rxFrequency: 433625000, txFrequency: 433625000, rxOffset: 0, txOffset: 0, rfLevel: 100, rxLevel: 50, txLevel: 50, colorCode: 1, duplex: true, pocsag: true, rxInvert: false, txInvert: true, pttInvert: false, txDelay: 100 },
+        dispatch: { dispatcherId: DISPATCHER_ID, hangTimeMs: 3000, pttTimeoutSec: 120, arsEnabled: true, locatePeriodSec: 0, talkgroups: [9, 100, 110, 200], privacyKeys: [] },
+        paging: { frequencies: PAGING_FREQS, pagers: PAGERS },
+        announce: ANNOUNCE,
         uplink: { enabled: false, address: '10.66.0.1', port: 62031, password: '', options: '' },
         wifi: { networks: [{ ssid: 'EventNet', psk: 'secret123', priority: 10 }], apSsid: 'DMR-Setup', apPsk: 'dmrsetup1', fallbackSec: 30 },
         display: { enabled: true, driver: 'ssd1306', i2cBus: 1, address: 60, rotate: false, dimAfterSec: 60 },
@@ -256,9 +279,9 @@ let config =
         web: { publicDashboard: process.env.MOCK_PUBLIC !== '0' },
       }
     : {
-        node: { name: 'Sixtopia dispatch hub', dispatcherId: DISPATCHER_ID },
+        node: { name: 'Demo dispatch hub', dispatcherId: DISPATCHER_ID },
         homebrew: { listen: ':62031', password: 'passw0rd', peers: [...peers.values()].map((p) => ({ id: p.id, password: '', name: p.callsign })) },
-        dispatch: { hangTimeMs: 3000, pttTimeoutSec: 120, talkgroups: [9, 100, 110, 200] },
+        dispatch: { hangTimeMs: 3000, pttTimeoutSec: 120, talkgroups: [9, 100, 110, 200], privacyKeys: [] },
         web: { publicDashboard: process.env.MOCK_PUBLIC !== '0' },
       };
 const hangMs = () => config.dispatch.hangTimeMs ?? 3000;
@@ -518,7 +541,7 @@ function stepRadio(id, seconds = 4) {
   });
 }
 setInterval(() => {
-  const movers = RADIO_SEED.filter(([id]) => id !== 2620110 && id !== 2620112);
+  const movers = RADIO_SEED.filter(([id]) => id !== 1010 && id !== 1012);
   for (let i = 0; i < 2; i++) stepRadio(pick(movers)[0], 20);
   // Battery drain now and then.
   if (Math.random() < 0.2) {
@@ -652,7 +675,7 @@ function systemStatus() {
     uptimeSec: Math.round((now() - bootTime) / 1000) + 86400 * 3 + 7200,
     diskFreeMb: MODE === 'edge' ? 11234 : 182400,
     load: [rnd(0.1, 1.2), rnd(0.1, 1), rnd(0.1, 0.8)].map((x) => +x.toFixed(2)),
-    version: '0.1.0',
+    version: VERSION,
   };
 }
 setInterval(() => emit('system', systemStatus()), 10_000);
@@ -753,10 +776,10 @@ route('GET', '/api/info', null, (req, res, { user }) =>
   send(res, 200, {
     mode: MODE,
     name: config.node.name,
-    version: '0.1.0',
+    version: VERSION,
     setupRequired: users.size === 0,
     publicDashboard: !!config.web.publicDashboard,
-    features: MODE === 'edge' ? { vocoder: true, wifi: true, rf: true, peers: false, uplink: true } : { vocoder: true, wifi: false, rf: false, peers: true, uplink: false },
+    features: MODE === 'edge' ? { vocoder: true, wifi: true, rf: true, pocsag: true, peers: false, uplink: true } : { vocoder: true, wifi: false, rf: false, peers: true, uplink: false },
     user,
   }),
 );
@@ -976,6 +999,80 @@ route('GET', '/api/wifi/scan', 'admin', (req, res) => {
 });
 route('GET', '/api/wifi/status', 'admin', (req, res) =>
   MODE === 'edge' ? send(res, 200, { mode: 'client', ssid: 'EventNet', ip: '192.168.178.47', signal: 78 }) : err(res, 404, 'not available on hub'),
+);
+
+// Modem tab: one sample per second and slot, with ten minutes of history.
+const modemSamples = [];
+const modemTotals = { 1: { voice: 0, data: 0, lost: 0 }, 2: { voice: 0, data: 0, lost: 0 } };
+function modemSample(t, slot, rssi, ber) {
+  const s = { t, slot, voice: rint(16, 17), data: 0, lost: 0, rssi, rssiMin: rssi - rint(1, 4), rssiMax: rssi + rint(1, 4), ber, direct: 0, ms: 17 };
+  modemTotals[slot].voice += s.voice;
+  modemSamples.push(s);
+}
+if (MODE === 'edge') {
+  const t1 = Math.floor(now() / 1000);
+  for (let t = t1 - 600; t < t1; ) {
+    const slot = rint(1, 2);
+    let rssi = rint(-105, -65);
+    let ber = rnd(0.1, 2);
+    for (const end = Math.min(t1, t + rint(4, 16)); t < end; t++) {
+      rssi = Math.max(-118, Math.min(-55, rssi + rint(-3, 3)));
+      ber = Math.max(0, ber + rnd(-0.3, 0.3));
+      modemSample(t, slot, rssi, +ber.toFixed(2));
+    }
+    t += rint(3, 20);
+  }
+  setInterval(() => {
+    const t = Math.floor(now() / 1000);
+    for (const c of channels.values()) if (c.state === 'rx') modemSample(t, c.slot, c.rssi, c.ber);
+    while (modemSamples.length && modemSamples[0].t < t - 600) modemSamples.shift();
+  }, 1000);
+}
+route('GET', '/api/modem/live', 'admin', (req, res, { q }) => {
+  if (MODE !== 'edge') return err(res, 404, 'not available on hub');
+  const m = config.modem;
+  const since = Number(q.get('since') ?? 0);
+  const states = [...channels.values()].map((c) => c.state);
+  send(res, 200, {
+    now: Math.floor(now() / 1000), online: true, firmware: 'MMDVM_HS_Hat-v1.5.2 (demo)', protocol: 1, slot1Firmware: true,
+    mode: 'DMR', tx: states.includes('tx'), carrier: states.includes('rx'), lockout: false, bufferSpace: [10, 10], queue: [0, 0], faults: [],
+    lastStatus: iso(), rxFrequency: m.rxFrequency, txFrequency: m.txFrequency, rxOffset: m.rxOffset, txOffset: m.txOffset, colorCode: m.colorCode,
+    duplex: m.duplex, slots: [1, 2], txSync: 'BS', radiosDirect: { 1: false, 2: false }, totals: modemTotals, countingSince: iso(bootTime - 600_000), noiseSyncs: 3,
+    samples: modemSamples.filter((s) => s.t > since),
+  });
+});
+route('GET', '/api/modem/autotune', 'admin', (req, res) =>
+  MODE === 'edge' ? send(res, 200, { enabled: false, followTx: false, state: 'off', bestOffset: 0, liveOffset: 0, step: 0, offsets: [], history: [] }) : err(res, 404, 'not available on hub'),
+);
+
+// POCSAG paging
+const pages = [
+  { id: 'p3', at: iso(now() - 6 * 60_000), ric: 120001, kind: 'alpha', function: 3, text: 'Medical team to gate B', user: 'disp', status: 'sent', batches: 2, frequency: 433_650_000, freqName: 'Site paging', pager: 'Medical on call' },
+  { id: 'p2', at: iso(now() - 48 * 60_000), ric: 120010, kind: 'numeric', function: 0, text: '112', user: 'disp', status: 'sent', batches: 1, frequency: 433_675_000, freqName: 'Backup', pager: 'Gate B' },
+  { id: 'p1', at: iso(now() - 95 * 60_000), ric: 120002, kind: 'alpha', function: 3, text: 'Generator 2: low fuel', user: 'admin', status: 'sent', batches: 2, frequency: 433_650_000, freqName: 'Site paging', pager: 'Technical on call' },
+];
+route('GET', '/api/pocsag/setup', 'viewer', (req, res) => send(res, 200, { enabled: MODE === 'edge', frequencies: config.paging?.frequencies ?? [], pagers: config.paging?.pagers ?? [] }));
+route('GET', '/api/pocsag/pages', 'viewer', (req, res) => send(res, 200, pages));
+route('POST', '/api/pocsag/pages', 'dispatcher', async (req, res, { user }) => {
+  const b = await readBody(req);
+  if (MODE !== 'edge' || !Number.isInteger(b?.ric)) return err(res, 400, 'bad page');
+  const f = config.paging.frequencies.find((x) => x.frequency === b.frequency) ?? config.paging.frequencies[0];
+  const p = { id: uid('p'), at: iso(), ric: b.ric, kind: b.kind, function: b.function, text: b.text ?? '', user: user.username, status: 'sent', batches: 1, frequency: f?.frequency, freqName: f?.name, pager: config.paging.pagers.find((x) => x.ric === b.ric)?.name };
+  pages.unshift(p);
+  send(res, 200, p);
+});
+
+// Announcements (listing only; nothing is played)
+route('GET', '/api/announce', 'viewer', (req, res) =>
+  send(res, 200, {
+    voices: [{ id: 'demo-en', name: 'Demo voice', engine: 'piper', lang: 'en' }],
+    files: [
+      { id: 'f1', name: 'Welcome', durationMs: 6200, created: iso(now() - 86400_000) },
+      { id: 'f2', name: 'Evacuation drill', durationMs: 11800, created: iso(now() - 3 * 86400_000) },
+    ],
+    vocoder: true,
+    active: [],
+  }),
 );
 route('GET', '/api/log', 'admin', (req, res, { q }) => send(res, 200, logLines.slice(-Number(q.get('lines') ?? 200))));
 

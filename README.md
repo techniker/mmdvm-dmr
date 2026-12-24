@@ -2,7 +2,7 @@
 
 A DMR hotspot and dispatch system in two parts:
 
-- **dmr-edge** runs on a Raspberry Pi Zero 2 W (recommended) or Zero W with an MMDVM hotspot hat. It
+- **dmr-edge** runs on a Raspberry Pi 4, Zero 2 W or Zero W with an MMDVM hotspot hat. It
   drives the modem itself (no MMDVMHost), and serves a complete local dispatcher
   console and admin UI over HTTPS: live audio and push-to-talk from the browser,
   text messages, GPS positions, emergencies, recordings. It works stand-alone and
@@ -14,12 +14,53 @@ A DMR hotspot and dispatch system in two parts:
 
 Both share one Go engine and one web UI.
 
+![Dispatcher console with two active channels, caller details, messages and push-to-talk](docs/screenshots/console.png)
+
+**Status:** version 0.1.39, running on a Raspberry Pi 4 and a Zero 2 W with an
+MMDVM_HS hat; field-tested with MOTOTRBO radios. [PLAN.md](PLAN.md) lists what is verified and the known gaps.
+
+**Contents:** [Screenshots](#screenshots) · [Try it without hardware](#try-it-without-hardware) ·
+[Features](#features) · [Boards](#boards) · [Build](#build) ·
+[Set up a hotspot](#set-up-a-hotspot) · [Hub](#hub) · [Tools](#bring-up-and-maintenance-tools-on-the-device) ·
+[Job tickets](#job-tickets) · [Layout](#layout) · [Licence](#licence) · [Regulatory note](#regulatory-note)
+
 ```
  radios ))) MMDVM hat ── UART ── dmr-edge (Pi Zero 2 W) ── Homebrew/UDP ──┐
                                   │  HTTPS console (local)                 │
  radios ))) other hotspots ───────┼──────────────── Homebrew/UDP ─────────┤
                                   │                                        ▼
                                   │                            dmr-hub (Docker) ── HTTPS (Caddy) ── browsers
+```
+
+## Screenshots
+
+All names, units and IDs are demo data.
+
+| | |
+|---|---|
+| ![Red emergency banner with acknowledge and clear buttons above the console](docs/screenshots/emergency.png)<br>**Emergency**: latched until it is acknowledged and cleared | ![Map with radio positions and the track of one radio](docs/screenshots/map.png)<br>**Map**: positions and the track of a radio |
+| ![List of recorded calls with player, tags and notes](docs/screenshots/recordings.png)<br>**Calls**: recordings with tags and notes | ![Hub status page with the channels of four hotspots](docs/screenshots/hub.png)<br>**Hub**: all hotspots on one page |
+| ![Modem page with live signal strength and bit error rate graphs](docs/screenshots/modem.png)<br>**Modem**: live signal strength and bit error rate | ![Paging form and list of sent pages](docs/screenshots/paging.png)<br>**POCSAG**: paging with an address book |
+
+## Try it without hardware
+
+The demo server simulates calls, positions, messages, emergencies and voice.
+It needs only Node:
+
+```sh
+cd web && npm ci && npm run build
+npm run mock          # hotspot; "npm run mock:hub" for the hub
+```
+
+Open http://127.0.0.1:8787 and sign in with `admin` / `admin`.
+
+To run the real hub with a simulated hotspot (needs Go; build the web UI first
+as above, then run from the repository root):
+
+```sh
+go run ./cmd/dmr-hub -data /tmp/hub -http 127.0.0.1:8080
+# set a Homebrew password and a dispatcher ID in Settings, then:
+go run ./cmd/dmr-fakespot -hub 127.0.0.1:62031 -password <password> -dispatcher <id>
 ```
 
 ## Features
@@ -66,12 +107,13 @@ the air; see docs/research.md.
 
 ## Boards
 
-| | Zero 2 W | Zero W |
+| | Pi 4 / Zero 2 W | Zero W |
 |---|---|---|
 | Hotspot, web UI, data, GPS, texts, emergencies, battery, raw recordings | ✓ | ✓ |
 | Local live audio, browser PTT, recording playback on the Pi | ✓ | – (the md380 vocoder needs ARMv7; use the hub) |
 
-The same image boots on both. The inner micro-USB port is a service port:
+The same image boots on all of them. The USB-C port of the Pi 4 (also its power
+input) and the inner micro-USB port of the Zero are a service port:
 connected to a computer it provides a serial console and a network link with
 the Pi at `10.55.0.1` (SSH, https://10.55.0.1).
 
@@ -133,23 +175,37 @@ docs/               API and package contracts
 Requirements: Go 1.23+, Node 22+, Docker.
 
 ```sh
-make ui          # web/dist
+make ui          # web/dist (needed by the Go builds)
 make edge        # dist/dmr-edge-linux-armv7
 make vocoder     # dist/dmr-vocoder-armhf (downloads and verifies the md380 firmware)
 make image       # dist/dmr-edge-<version>-<date>.img.xz
 make test        # go vet + unit tests
 ```
 
-## Provision a new hotspot
+`make image` runs all of these steps. There are no ready-made images to download:
+the vocoder contains the md380 radio firmware, which this project does not
+redistribute (see [Licence](#licence)), so build the image yourself.
 
-1. `make image`, then flash: `./image/flash.sh dist/dmr-edge-*.img.xz /dev/diskN my-node.json`
-   (`my-node.json` follows `image/provision.schema.json`; see `image/dmr-provision.example.json`).
+## Set up a hotspot
+
+1. `make image`, then flash: `./image/flash.sh dist/dmr-edge-<version>-<date>.img.xz diskN my-node.json`
+   (`my-node.json` is optional and follows `image/provision.schema.json`; see `image/dmr-provision.example.json`).
    Alternatively copy `dmr-provision.json` onto the card's boot partition yourself.
 2. Boot the Pi. The provisioning file is imported once and deleted.
-3. Without a known Wi-Fi it opens the access point shown on the OLED
-   (default `DMR-Setup`, key `dmr-<last 8 digits of the board serial>`).
-4. Open `https://dmr-edge.local` (or `https://192.168.4.1` in AP mode). Without
-   provisioning, the first visitor creates the admin account.
+3. It takes an address by DHCP on the LAN port or a known Wi-Fi. Without
+   either it opens the access point shown on the OLED (default `DMR-Setup`, key
+   `dmr-<last 8 digits of the board serial>`).
+4. Until the device is set up, the OLED stays on and shows the address and the
+   default login. Open `https://<address>` or `https://dmr-edge.local` and sign
+   in with `admin` / `admin`; the first login asks for a new password, and
+   nothing else works before that. A provisioning file with an `admin` section
+   replaces the default login.
+
+   <img src="docs/screenshots/oled-setup.png" width="344" alt="OLED of a new device: address 192.168.1.50 and login admin / admin">
+
+The console login (HDMI and keyboard, USB service port) is also `admin` /
+`admin` with a forced change at the first login. It is separate from the web
+login. SSH is off; an empty file `ssh` on the boot partition enables it.
 
 Set **Dispatch → Dispatcher DMR ID** and program it into the radios as the ARS
 and TMS server ID; radios then register, accept text messages and answer location
@@ -182,20 +238,20 @@ cd deploy && cp .env.example .env && docker compose up -d --build
 Point hotspots at `<hub>:62031` with the Homebrew password set in the hub admin
 UI. Keep that port inside a VPN (WireGuard): Homebrew is not encrypted.
 
-## Try without hardware
-
-```sh
-go run ./cmd/dmr-hub -data /tmp/hub -http 127.0.0.1:8080
-# set a Homebrew password and a dispatcher ID in Settings, then:
-go run ./cmd/dmr-fakespot -hub 127.0.0.1:62031 -password <password> -dispatcher <id>
-```
-
 ## Licence
 
-GPL-2.0-or-later. The DMR coding layer follows G4KLX MMDVMHost (GPLv2); the
-vocoder helper links the md380_vocoder library (GPLv2+). The md380 firmware
-image is downloaded at build time and never redistributed in this repository;
-using it is your responsibility.
+Copyright (C) 2026 Sixtopia.net. GPL-2.0-or-later, see [LICENSE](LICENSE).
+
+- The DMR coding layer follows G4KLX MMDVMHost (GPLv2).
+- `vocoder-helper/vendor/md380_vocoder` is by Doug McLain AD8DP, based on
+  md380tools (GPLv2+).
+- `firmware/mmdvm_hs` holds builds of MMDVM_HS (GPLv2) with a patch; source and
+  build steps are in [its README](firmware/mmdvm_hs/README.md).
+- The md380 firmware image is not part of this repository. It is downloaded at
+  build time and ends up in `dmr-vocoder-armhf`, in the SD card image and in the
+  hub container image. Do not redistribute those builds; using them is your
+  responsibility.
+- Map tiles: © OpenStreetMap contributors.
 
 ## Regulatory note
 

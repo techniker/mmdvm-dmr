@@ -2,5 +2,7 @@
 DMR_DATA_DIR=/var/lib/dmr-edge
 DMR_PROVISION_FILE=/var/lib/dmr-edge/provision.json
 DMR_VOCODER=/usr/local/bin/dmr-vocoder
+# Fresh device: create the web login admin/admin (must be changed at first login)
+DMR_DEFAULT_LOGIN=1
 # Extra command line arguments for /usr/local/bin/dmr-edge
 DMR_EDGE_ARGS=

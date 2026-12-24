@@ -40,11 +40,16 @@
       navigate('/setup', true);
       return;
     }
+    if (info.user?.mustChangePassword) {
+      disconnectAudio();
+      navigate('/password', true);
+      return;
+    }
     if (info.user) {
       await loadAll();
       connectEvents();
       connectAudio();
-      if (route.path === '/login' || route.path === '/setup') navigate('/', true);
+      if (route.path === '/login' || route.path === '/setup' || route.path === '/password') navigate('/', true);
     } else {
       disconnectAudio();
       if (info.publicDashboard) {
@@ -85,6 +90,7 @@
     const p = route.parts[0] ?? '';
     const info = app.info;
     if (!info) return 'none';
+    if (info.user?.mustChangePassword) return 'password';
     if (p === 'setup') return info.setupRequired ? 'setup' : 'dashboard';
     if (p === 'login') return 'login';
     if (!info.user) return info.publicDashboard ? 'dashboard' : 'login';
@@ -110,7 +116,7 @@
     }
   });
 
-  const chrome = $derived(view !== 'login' && view !== 'setup' && view !== 'none');
+  const chrome = $derived(view !== 'login' && view !== 'setup' && view !== 'password' && view !== 'none');
 </script>
 
 {#if booting && !app.info}
@@ -140,6 +146,8 @@
         <Login mode="login" onDone={boot} />
       {:else if view === 'setup'}
         <Login mode="setup" onDone={boot} />
+      {:else if view === 'password'}
+        <Login mode="password" onDone={boot} />
       {:else if view === 'console'}
         <Console />
       {:else if view === 'recordings'}

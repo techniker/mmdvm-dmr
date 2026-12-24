@@ -168,6 +168,9 @@ type Peer struct {
 type User struct {
 	Username string `json:"username"`
 	Role     string `json:"role"`
+	// MustChangePassword is set while the account still has the factory
+	// password of a fresh image; nothing else is allowed until it is changed.
+	MustChangePassword bool `json:"mustChangePassword,omitempty"`
 }
 
 // Event is pushed to WebSocket clients.

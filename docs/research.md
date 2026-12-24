@@ -86,6 +86,8 @@ use an unpublished format.
   the AP starts is shown instead. `ipv4.method shared` uses dnsmasq-base + nftables (both present).
 - First boot (resize, SSH keys, machine-id) is unaffected by disabling cloud-init
   and masking userconfig; keep ` resize` in cmdline and `auto_initramfs=1`.
+- Pi 4 boots the 64-bit `kernel8.img` with the 32-bit userland. The image has no
+  `kernel7l.img`, so do not set `arm_64bit=0` for it.
 - Zero 2 W boots the 32-bit `kernel7.img` by default; `gpu_mem=16` without KMS is fine.
 - **UART:** `dtoverlay=disable-bt` puts the PL011 on GPIO14/15 = `/dev/ttyAMA0`;
   MMDVM_HS firmware runs at a fixed **115200** baud.

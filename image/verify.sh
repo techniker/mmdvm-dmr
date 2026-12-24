@@ -52,6 +52,8 @@ sec "fstab";                   cat $R/etc/fstab
 sec "hostname / hosts";        cat $R/etc/hostname; grep 127.0.1.1 $R/etc/hosts
 sec "timezone";                readlink $R/etc/localtime
 sec "machine-id (must be 'uninitialized')"; cat $R/etc/machine-id
+sec "Pi 4 boot files";         ls $B/bcm2711-rpi-4-b.dtb $B/kernel8.img $B/initramfs8 $B/start4cd.elf $B/fixup4cd.dat; ls $R/lib/modules
+sec "dmr-edge environment";    grep -v '^#' $R/etc/default/dmr-edge
 sec "cloud-init disabled";     ls -l $R/etc/cloud/cloud-init.disabled
 sec "default target";          readlink $R/etc/systemd/system/default.target
 sec "masked units";            for u in $R/etc/systemd/system/*; do [ "$(readlink "$u")" = /dev/null ] && basename "$u"; done | sort | tr '\n' ' '; echo
@@ -60,7 +62,7 @@ sec "getty.target.wants";      ls $R/etc/systemd/system/getty.target.wants 2>/de
 sec "timers.target.wants";     ls $R/etc/systemd/system/timers.target.wants | tr '\n' ' '; echo
 sec "dmr units";               ls -l $R/etc/systemd/system/dmr-*.service; grep -E '^(Type|NotifyAccess|WatchdogSec|Restart|ExecStart|ProtectSystem|StateDirectory)=' $R/etc/systemd/system/dmr-edge.service
 sec "drop-ins";                for f in $R/etc/systemd/system.conf.d/* $R/etc/systemd/journald.conf.d/* $R/etc/rpi/swap.conf.d/* $R/etc/modules-load.d/dmr-edge.conf; do echo "# ${f#$R}"; grep -v '^#' "$f" | grep -v '^$'; done
-sec "users";                   grep -E '^(dmr|dmr-admin):' $R/etc/passwd; grep -E '^(dmr|dmr-admin):' $R/etc/shadow | cut -d: -f1,2 | sed -E 's/(\$y\$[^$]*\$).*/\1.../'; id_groups() { awk -F: -v u="$1" '{n=split($4,m,","); for(i=1;i<=n;i++) if(m[i]==u) printf "%s ", $1} END{print ""}' $R/etc/group; }; echo "dmr-admin groups: $(id_groups dmr-admin)"; echo "dmr groups: $(id_groups dmr)"; ls -ld $R/home/dmr-admin
+sec "users";                   grep -E '^(dmr|admin):' $R/etc/passwd; grep -E '^(dmr|admin):' $R/etc/shadow | cut -d: -f1-3 | sed -E 's/(\$y\$[^$]*\$).*/\1.../'; id_groups() { awk -F: -v u="$1" '{n=split($4,m,","); for(i=1;i<=n;i++) if(m[i]==u) printf "%s ", $1} END{print ""}' $R/etc/group; }; echo "admin groups: $(id_groups admin)"; echo "dmr groups: $(id_groups dmr)"; ls -ld $R/home/admin
 sec "leftover pi user/groups"; grep -E "^pi:|[:,]pi(,|$)" $R/etc/passwd $R/etc/group $R/etc/subuid || echo none; ls $R/home
 sec "ssh";                     ls $R/etc/systemd/system/multi-user.target.wants/ssh.service 2>/dev/null && echo enabled || echo disabled; ls $R/etc/ssh/sshd_config.d/
 sec "state dir";               ls -ld $R/var/lib/dmr-edge

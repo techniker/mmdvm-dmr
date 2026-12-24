@@ -9,7 +9,7 @@ set -euo pipefail
 
 : "${PIOS_URL:?}" "${PIOS_SHA256:?}" "${OUT_NAME:?}" "${ADMIN_USER:?}" "${ADMIN_HASH:?}"
 : "${HOSTNAME_DEFAULT:=dmr-edge}" "${WIFI_COUNTRY:=DE}" "${TIMEZONE:=Europe/Berlin}"
-: "${ENABLE_SSH:=0}" "${SWAP_MECHANISM:=none}" "${HEADLESS:=1}" "${XZ_LEVEL:=6}"
+: "${ADMIN_EXPIRE:=0}" "${ENABLE_SSH:=0}" "${SWAP_MECHANISM:=none}" "${HEADLESS:=1}" "${XZ_LEVEL:=6}"
 : "${DMR_VERSION:=0.0.0}" "${BUILD_DATE:=unknown}" "${HOST_UID:=0}" "${HOST_GID:=0}"
 
 REPO=/work
@@ -144,7 +144,7 @@ dtparam=i2c_arm_baudrate=400000
 # Hardware watchdog, used by systemd (RuntimeWatchdogSec).
 dtparam=watchdog=on
 gpu_mem=16
-# Service port: the inner micro-USB port acts as a USB device (network +
+# Service port: the USB-C (Pi 4) or inner micro-USB (Zero) port acts as a USB device (network +
 # serial console) when connected to a computer.
 dtoverlay=dwc2,dr_mode=peripheral
 # --- dmr-edge end ---
@@ -197,6 +197,11 @@ elif ! grep -q "^${ADMIN_USER}:" "$ROOT/etc/passwd"; then
 	useradd --prefix "$ROOT" -m -k "$ROOT/etc/skel" "$ADMIN_USER"
 fi
 usermod --prefix "$ROOT" -s /bin/bash -c "DMR edge admin" -aG "$ADMIN_GROUPS" -p "$ADMIN_HASH" "$ADMIN_USER"
+if [ "$ADMIN_EXPIRE" = 1 ]; then
+	# Last change = day 0: login asks for a new password (like chage -d 0).
+	sed -i -E "s/^(${ADMIN_USER}:[^:]*):[^:]*:/\\1:0:/" "$ROOT/etc/shadow"
+	grep -qE "^${ADMIN_USER}:[^:]+:0:" "$ROOT/etc/shadow" || die "password expiry not set"
+fi
 uid=$(awk -F: -v u="$ADMIN_USER" '$1==u{print $3}' "$ROOT/etc/passwd")
 gid=$(awk -F: -v u="$ADMIN_USER" '$1==u{print $4}' "$ROOT/etc/passwd")
 [ -d "$ROOT/home/$ADMIN_USER" ] || { install -d -m 0700 "$ROOT/home/$ADMIN_USER"; cp -a "$ROOT/etc/skel/." "$ROOT/home/$ADMIN_USER/"; }
@@ -218,7 +223,7 @@ ln -sfn /usr/lib/systemd/system/serial-getty@.service "$ROOT/etc/systemd/system/
 chmod 0600 "$ROOT"/etc/NetworkManager/system-connections/*.nmconnection 2>/dev/null || true
 # The base image ships NetworkManager with the Wi-Fi radio switched off
 # (WirelessEnabled=false); NM then keeps wlan0 soft-blocked no matter what
-# rfkill says. The Zero 2 W has no Ethernet, so this must be on.
+# rfkill says. Needed for Wi-Fi and the setup access point.
 NMSTATE="$ROOT/var/lib/NetworkManager/NetworkManager.state"
 mkdir -p "$(dirname "$NMSTATE")"
 if [ -f "$NMSTATE" ] && grep -q '^WirelessEnabled=' "$NMSTATE"; then

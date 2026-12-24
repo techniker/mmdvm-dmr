@@ -64,7 +64,7 @@
             </tr>
           </thead>
           <tbody>
-            {#each lists.lastHeard.slice(0, 25) as h (h.start + h.src)}
+            {#each lists.lastHeard.slice(0, 25) as h (`${h.start}:${h.src}:${h.channel}`)}
               <tr>
                 <td class="num">{fmtDateTime(h.start)}</td>
                 <td>

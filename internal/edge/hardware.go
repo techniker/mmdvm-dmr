@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"sixtopia.net/mmdvm-dmr/internal/oled"
+	"sixtopia.net/mmdvm-dmr/internal/store"
 )
 
 // hardware drives the OLED and LEDs from engine and network state.
@@ -59,8 +60,9 @@ func (n *Node) hardware(ctx context.Context) {
 		}
 		// Screen saver: sleep when the status has not changed for a while.
 		// A running call, a latched emergency and the setup access point
-		// (whose password is shown here) keep the display on.
-		if st.active || st.emergency != "" || st.wifiMode == "ap" {
+		// (whose password is shown here) keep the display on, and so does a
+		// device that was not set up yet (its address and login are shown).
+		if st.active || st.emergency != "" || st.wifiMode == "ap" || st.setup {
 			lastChange = now
 		}
 		n.mu.Lock()
@@ -94,6 +96,7 @@ func (n *Node) hardware(ctx context.Context) {
 
 type hwState struct {
 	callsign  string
+	setup     bool // factory login still active
 	wifiMode  string
 	ip        string
 	ssid      string
@@ -112,7 +115,7 @@ type hwState struct {
 }
 
 func (s hwState) key() string {
-	return fmt.Sprintf("%v|%s|%s|%v|%v|%v|%v|%v|%s|%s|%s|%s", s.wifiMode, s.ip, s.ssid, s.hubOn, s.hubLink, s.modemOK,
+	return fmt.Sprintf("%v|%v|%s|%s|%v|%v|%v|%v|%v|%s|%s|%s|%s", s.setup, s.wifiMode, s.ip, s.ssid, s.hubOn, s.hubLink, s.modemOK,
 		s.rx, s.tx, s.src, s.dst, s.alias, s.emergency)
 }
 
@@ -120,7 +123,7 @@ func (n *Node) snapshot() hwState {
 	n.mu.Lock()
 	cfg := n.cfg
 	n.mu.Unlock()
-	st := hwState{callsign: cfg.Node.Callsign, wifiMode: n.wifi.Mode()}
+	st := hwState{callsign: cfg.Node.Callsign, wifiMode: n.wifi.Mode(), setup: n.eng.Store().DefaultLoginActive()}
 	if st.callsign == "" {
 		st.callsign = "DMR EDGE"
 	}
@@ -201,6 +204,10 @@ func render(f *oled.Frame, s hwState) {
 			f.Text(0, 39, trunc(s.alias, 21), 1, false)
 		}
 		f.Text(0, 48, fmt.Sprintf("%4.1fs %s", s.dur.Seconds(), s.ber), 1, false)
+	case s.setup:
+		for i, l := range setupLines(s) {
+			f.Text(0, 12+11*i, l, 1, false)
+		}
 	case s.wifiMode == "ap":
 		f.Text(0, 13, "SETUP WIFI:", 1, false)
 		f.Text(0, 23, trunc(s.ssid, 21), 1, false)
@@ -219,6 +226,19 @@ func render(f *oled.Frame, s hwState) {
 	}
 }
 
+// setupLines is the screen of a device that was not set up yet: where to
+// open the web UI and the factory login. At most four lines of 21 characters.
+func setupLines(s hwState) []string {
+	login := "Login " + store.DefaultUser + " / " + store.DefaultPassword
+	switch {
+	case s.wifiMode == "ap":
+		return []string{"WiFi " + trunc(s.ssid, 16), "Key " + trunc(s.apPass, 17), "https://" + s.ip, login}
+	case s.ip == noNetwork:
+		return []string{"SETUP", "Waiting for network", "Connect LAN cable", login}
+	}
+	return []string{"SETUP: open browser", s.ip, login}
+}
+
 func trunc(s string, n int) string {
 	if len(s) > n {
 		return s[:n]
@@ -226,23 +246,29 @@ func trunc(s string, n int) string {
 	return s
 }
 
+const noNetwork = "no network"
+
+// usbPort is the USB service port (10.55.0.1), reachable only from a
+// computer plugged into it and therefore never the address to show.
+const usbPort = "usb0"
+
 func primaryIP() string {
 	ifs, err := net.Interfaces()
 	if err != nil {
 		return ""
 	}
 	for _, i := range ifs {
-		if i.Flags&net.FlagLoopback != 0 || i.Flags&net.FlagUp == 0 {
+		if i.Flags&net.FlagLoopback != 0 || i.Flags&net.FlagUp == 0 || i.Name == usbPort {
 			continue
 		}
 		addrs, _ := i.Addrs()
 		for _, a := range addrs {
-			if ipn, ok := a.(*net.IPNet); ok && ipn.IP.To4() != nil {
+			if ipn, ok := a.(*net.IPNet); ok && ipn.IP.To4() != nil && !ipn.IP.IsLinkLocalUnicast() {
 				return ipn.IP.String()
 			}
 		}
 	}
-	return "no network"
+	return noNetwork
 }
 
 // ---- LEDs via pinctrl (Raspberry Pi OS), states mirror hardware truth ----

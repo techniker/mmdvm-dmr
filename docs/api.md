@@ -26,10 +26,14 @@ Errors: HTTP status + `{"error":"text"}`. 401 = not logged in, 403 = role too lo
   {"mode":"edge","name":"DL0XYZ hotspot","version":"0.1.0",
    "setupRequired":false,"publicDashboard":true,
    "features":{"vocoder":true,"wifi":true,"rf":true,"peers":false,"uplink":true},
-   "user":{"username":"bjoern","role":"admin"}}
+   "user":{"username":"operator","role":"admin"}}
   ```
   `user` is `null` when not logged in.
 - `POST /api/setup` `{"username","password"}` → creates first admin, logs in. 409 if users exist.
+- A fresh device image has the login `admin`/`admin` instead (`DMR_DEFAULT_LOGIN=1`). While it is active,
+  `user` in `/api/info` carries `"mustChangePassword":true` and every other endpoint answers 401.
+- `POST /api/password` `{"password"}` → replaces that default password (min. 8 characters) and signs out all
+  other sessions of the account. 409 once it was changed.
 - `POST /api/login` `{"username","password"}` → `{"username","role"}`; `POST /api/logout`.
 
 ## Public dashboard
@@ -123,7 +127,7 @@ Command = { id:string, type:"radio_check"|"locate"|"locate_periodic"|"locate_sto
 | GET | `/api/system` | admin | `{cpuPct, memUsedMb, memTotalMb, tempC, uptimeSec, diskFreeMb, load:[3], version}` |
 | POST | `/api/system/reboot` / `/api/system/restart` | admin | |
 | GET | `/api/wifi/scan` | admin (edge) | `[{ssid, signal, security}]` |
-| GET | `/api/wifi/status` | admin (edge) | `{mode:"client"|"ap", ssid, ip, signal}` |
+| GET | `/api/wifi/status` | admin (edge) | `{mode:"client"|"ap"|"lan"|"unknown", ssid, ip, signal}` |
 | GET | `/api/log?lines=200` | admin | `string[]` |
 
 ### Config objects

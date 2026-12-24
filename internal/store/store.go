@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -26,7 +27,18 @@ type Store struct {
 	dir    string
 	recDir string
 	mu     sync.Mutex
+
+	// factoryLogin mirrors the kv flag of the same name: the default account
+	// exists and its password was never changed.
+	factoryLogin atomic.Bool
 }
+
+// Factory login of a fresh device image (see EnsureDefaultLogin).
+const (
+	DefaultUser     = "admin"
+	DefaultPassword = "admin"
+	factoryLoginKey = "factory_login"
+)
 
 const schema = `
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
@@ -66,7 +78,13 @@ func Open(dir string) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
-	return &Store{db: db, dir: dir, recDir: filepath.Join(dir, "recordings")}, nil
+	s := &Store{db: db, dir: dir, recDir: filepath.Join(dir, "recordings")}
+	var pending bool
+	if _, err := s.GetJSON(factoryLoginKey, &pending); err != nil {
+		return nil, fmt.Errorf("factory login state: %w", err)
+	}
+	s.factoryLogin.Store(pending)
+	return s, nil
 }
 
 // Close closes the database.
@@ -144,6 +162,55 @@ func (s *Store) Users() ([]model.User, error) {
 	return out, rows.Err()
 }
 
+// EnsureDefaultLogin creates the factory account when no user exists yet.
+// The account can only be used to set a new password.
+func (s *Store) EnsureDefaultLogin() error {
+	h, err := bcrypt.GenerateFromPassword([]byte(DefaultPassword), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var n int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	if _, err := tx.Exec(`INSERT INTO users(username,hash,role) VALUES(?,?,'admin')`, DefaultUser, string(h)); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO kv(k,v) VALUES(?,'true') ON CONFLICT(k) DO UPDATE SET v=excluded.v`, factoryLoginKey); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.factoryLogin.Store(true)
+	return nil
+}
+
+// DefaultLoginActive reports whether the factory password is still in use,
+// i.e. the device has not been set up.
+func (s *Store) DefaultLoginActive() bool { return s.factoryLogin.Load() }
+
+// clearDefaultLogin ends the factory state once its account got a new
+// password or was removed.
+func (s *Store) clearDefaultLogin(username string) error {
+	if username != DefaultUser || !s.factoryLogin.Load() {
+		return nil
+	}
+	if _, err := s.db.Exec(`DELETE FROM kv WHERE k=?`, factoryLoginKey); err != nil {
+		return err
+	}
+	s.factoryLogin.Store(false)
+	return nil
+}
+
 func validRole(r string) bool { return r == "admin" || r == "dispatcher" || r == "viewer" }
 
 // PutUser creates or updates a user. Empty password keeps the existing hash.
@@ -174,15 +241,20 @@ func (s *Store) PutUser(username, password, role string) error {
 	}
 	_, err = s.db.Exec(`INSERT INTO users(username,hash,role) VALUES(?,?,?)
 		ON CONFLICT(username) DO UPDATE SET hash=excluded.hash, role=excluded.role`, username, string(h), role)
-	return err
+	if err != nil {
+		return err
+	}
+	return s.clearDefaultLogin(username)
 }
 
 func (s *Store) DeleteUser(username string) error {
 	if _, err := s.db.Exec(`DELETE FROM sessions WHERE username=?`, username); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`DELETE FROM users WHERE username=?`, username)
-	return err
+	if _, err := s.db.Exec(`DELETE FROM users WHERE username=?`, username); err != nil {
+		return err
+	}
+	return s.clearDefaultLogin(username)
 }
 
 // CheckPassword verifies credentials and returns the role.
@@ -217,7 +289,14 @@ func (s *Store) Session(id string) (model.User, bool) {
 	if err != nil || exp < ms(time.Now()) {
 		return u, false
 	}
+	u.MustChangePassword = u.Username == DefaultUser && s.DefaultLoginActive()
 	return u, true
+}
+
+// DeleteOtherSessions signs a user out everywhere except in session keep.
+func (s *Store) DeleteOtherSessions(username, keep string) error {
+	_, err := s.db.Exec(`DELETE FROM sessions WHERE username=? AND id<>?`, username, keep)
+	return err
 }
 
 func (s *Store) DeleteSession(id string) { _, _ = s.db.Exec(`DELETE FROM sessions WHERE id=?`, id) }

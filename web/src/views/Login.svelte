@@ -3,7 +3,7 @@
   import { app } from '../lib/state.svelte';
   import { navigate } from '../lib/router.svelte';
 
-  let { mode, onDone }: { mode: 'login' | 'setup'; onDone: () => void } = $props();
+  let { mode, onDone }: { mode: 'login' | 'setup' | 'password'; onDone: () => void } = $props();
 
   let username = $state('');
   let password = $state('');
@@ -12,11 +12,13 @@
   let busy = $state(false);
 
   const setup = $derived(mode === 'setup');
+  const change = $derived(mode === 'password');
+  const fresh = $derived(setup || change); // a new password is being chosen
 
   async function submit(ev: SubmitEvent) {
     ev.preventDefault();
     error = '';
-    if (setup) {
+    if (fresh) {
       if (password.length < 8) {
         error = 'Use at least 8 characters for the admin password.';
         return;
@@ -28,13 +30,14 @@
     }
     busy = true;
     try {
-      await api.post(setup ? '/api/setup' : '/api/login', { username: username.trim(), password });
+      if (change) await api.post('/api/password', { password });
+      else await api.post(setup ? '/api/setup' : '/api/login', { username: username.trim(), password });
       password = confirm = '';
       navigate('/console', true);
       onDone();
     } catch (e) {
       error = (e as Error).message || 'Sign-in failed';
-      if (!setup) password = '';
+      if (!fresh) password = '';
     } finally {
       busy = false;
     }
@@ -48,33 +51,38 @@
         <path d="M9 22V10M14 25V7M19 21V11M24 18v-4" stroke="currentColor" stroke-width="3" stroke-linecap="round" />
       </svg>
     </div>
-    <h1 id="login-title">{setup ? 'Create the first administrator' : app.info?.name || 'Sign in'}</h1>
+    <h1 id="login-title">{change ? 'Choose a new password' : setup ? 'Create the first administrator' : app.info?.name || 'Sign in'}</h1>
     <p class="muted">
-      {#if setup}
+      {#if change}
+        This device still has its default password. Set your own password to finish the setup of the
+        <strong>{app.info?.user?.username}</strong> account.
+      {:else if setup}
         This node has no accounts yet. The account you create here manages users, radio settings and the network.
       {:else}
         Sign in to dispatch, listen and manage this {app.info?.mode === 'hub' ? 'hub' : 'hotspot'}.
       {/if}
     </p>
+    {#if !change}
+      <label class="field">
+        <span>Username</span>
+        <input bind:value={username} autocomplete="username" required autocapitalize="none" spellcheck="false" />
+      </label>
+    {/if}
     <label class="field">
-      <span>Username</span>
-      <input bind:value={username} autocomplete="username" required autocapitalize="none" spellcheck="false" />
+      <span>{change ? 'New password' : 'Password'}</span>
+      <input type="password" bind:value={password} autocomplete={fresh ? 'new-password' : 'current-password'} required />
     </label>
-    <label class="field">
-      <span>Password</span>
-      <input type="password" bind:value={password} autocomplete={setup ? 'new-password' : 'current-password'} required />
-    </label>
-    {#if setup}
+    {#if fresh}
       <label class="field">
         <span>Repeat password</span>
         <input type="password" bind:value={confirm} autocomplete="new-password" required />
       </label>
     {/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
-    <button class="primary big" type="submit" disabled={busy || !username || !password}>
-      {busy ? 'Please wait' : setup ? 'Create account and sign in' : 'Sign in'}
+    <button class="primary big" type="submit" disabled={busy || (!change && !username) || !password}>
+      {busy ? 'Please wait' : change ? 'Save password' : setup ? 'Create account and sign in' : 'Sign in'}
     </button>
-    {#if !setup && app.info?.publicDashboard}
+    {#if mode === 'login' && app.info?.publicDashboard}
       <a href="#/" class="back">View the public status page</a>
     {/if}
     <p class="ver muted">{app.info?.mode === 'hub' ? 'dmr-hub' : 'dmr-edge'} {app.info?.version}</p>

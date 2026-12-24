@@ -13,11 +13,12 @@ import (
 )
 
 // wifiManager keeps the Pi on a known network and falls back to an access
-// point (192.168.4.1) when none is reachable. It drives NetworkManager via nmcli.
+// point (192.168.4.1) when none is reachable and no LAN cable is connected.
+// It drives NetworkManager via nmcli.
 type wifiManager struct {
 	log       *slog.Logger
 	mu        sync.Mutex
-	mode      string // client | ap | unknown
+	mode      string // client | ap | lan | unknown
 	lostSince time.Time
 	apSince   time.Time
 	iface     string
@@ -27,6 +28,10 @@ type wifiManager struct {
 const (
 	apCon      = "dmr-ap"
 	clientPref = "dmr-wifi-"
+
+	// apGrace is the minimum wait before the access point opens, so that a
+	// LAN port gets its link and DHCP address first after a boot.
+	apGrace = 15 * time.Second
 )
 
 func newWifiManager(log *slog.Logger) *wifiManager {
@@ -95,18 +100,49 @@ func (w *wifiManager) apply(c WifiCfg) {
 	w.lostSince = time.Time{}
 }
 
-func (w *wifiManager) state() (connected bool, conName string) {
-	out, err := nmcli("-t", "-f", "DEVICE,STATE,CONNECTION", "dev")
+// link is the state of the network devices as NetworkManager sees them.
+type link struct {
+	wifi    bool   // Wi-Fi connected (client or own access point)
+	con     string // its connection profile
+	lan     bool   // Ethernet connected
+	lanWait bool   // Ethernet has a link and is waiting for an address
+}
+
+func (w *wifiManager) state() link {
+	out, err := nmcli("-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "dev")
 	if err != nil {
-		return false, ""
+		return link{}
 	}
-	for _, l := range strings.Split(out, "\n") {
-		f := strings.SplitN(l, ":", 3)
-		if len(f) == 3 && f[0] == w.iface {
-			return f[1] == "connected", f[2]
+	return parseLink(out, w.iface)
+}
+
+func parseLink(out, iface string) link {
+	var l link
+	for _, line := range strings.Split(out, "\n") {
+		f := splitEscaped(line)
+		if len(f) < 4 {
+			continue
+		}
+		switch {
+		case f[0] == iface:
+			l.wifi, l.con = f[2] == "connected", f[3]
+		case f[1] == "ethernet" && f[0] != usbPort:
+			l.lan = l.lan || f[2] == "connected"
+			l.lanWait = l.lanWait || strings.HasPrefix(f[2], "connecting")
 		}
 	}
-	return false, ""
+	return l
+}
+
+// apWait is how long the network must be gone before the access point opens.
+func apWait(c WifiCfg) time.Duration {
+	if len(c.Networks) == 0 {
+		return apGrace
+	}
+	if c.FallbackSec <= 0 {
+		return 30 * time.Second
+	}
+	return max(apGrace, time.Duration(c.FallbackSec)*time.Second)
 }
 
 func (w *wifiManager) apClients() int {
@@ -136,28 +172,35 @@ func (w *wifiManager) run(ctx context.Context, cfg func() WifiCfg) {
 		case <-t.C:
 		}
 		c := cfg()
-		fallback := time.Duration(c.FallbackSec) * time.Second
-		if fallback <= 0 {
-			fallback = 30 * time.Second
-		}
-		connected, con := w.state()
+		l := w.state()
 		w.mu.Lock()
 		switch {
-		case connected && con == apCon:
+		case l.wifi && l.con == apCon:
 			w.mode = "ap"
+			if l.lan && w.apClients() == 0 {
+				w.log.Info("wifi: LAN connected, closing the access point")
+				_, _ = nmcli("con", "down", apCon)
+				w.mode, w.lostSince = "lan", time.Time{}
+				break
+			}
 			// Retry client mode every 3 minutes while nobody uses the AP.
 			if len(c.Networks) > 0 && time.Since(w.apSince) > 3*time.Minute && w.apClients() == 0 {
 				w.log.Info("wifi: leaving AP to retry known networks")
 				_, _ = nmcli("con", "down", apCon)
 				w.mode, w.lostSince = "unknown", time.Now()
 			}
-		case connected:
+		case l.wifi:
 			w.mode, w.lostSince = "client", time.Time{}
+		case l.lan:
+			w.mode, w.lostSince = "lan", time.Time{}
+		case l.lanWait:
+			w.mode = "unknown"
 		default:
+			w.mode = "unknown"
 			if w.lostSince.IsZero() {
 				w.lostSince = time.Now()
 			}
-			if len(c.Networks) == 0 || time.Since(w.lostSince) > fallback {
+			if time.Since(w.lostSince) > apWait(c) {
 				w.log.Warn("wifi: no network, starting access point", "ssid", c.APSSID)
 				w.mu.Unlock()
 				if res, err := w.scan(); err == nil && len(res) > 0 {
@@ -237,6 +280,10 @@ func (w *wifiManager) status() map[string]any {
 	if !available() {
 		return st
 	}
+	if mode == "lan" {
+		st["ip"] = primaryIP()
+		return st
+	}
 	if out, err := nmcli("-t", "-f", "ACTIVE,SSID,SIGNAL", "dev", "wifi"); err == nil {
 		for _, l := range strings.Split(out, "\n") {
 			f := splitEscaped(l)
@@ -255,7 +302,7 @@ func (w *wifiManager) status() map[string]any {
 	return st
 }
 
-// Mode returns client, ap or unknown.
+// Mode returns client, ap, lan or unknown.
 func (w *wifiManager) Mode() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
