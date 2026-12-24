@@ -1,6 +1,8 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo 0.1.0)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 GO ?= go
+# Fetch the Go version named in go.mod when the installed one is older.
+export GOTOOLCHAIN ?= auto
 
 .PHONY: all ui edge hub fakespot vocoder image test clean
 

@@ -16,8 +16,8 @@ Both share one Go engine and one web UI.
 
 ![Dispatcher console with two active channels, caller details, messages and push-to-talk](docs/screenshots/console.png)
 
-**Status:** version 0.1.40, running on a Raspberry Pi 4 and a Zero 2 W with an
-MMDVM_HS hat; field-tested with MOTOTRBO radios. [PLAN.md](PLAN.md) lists what is verified and the known gaps.
+**Status:** version 0.1.41, running on a Raspberry Pi 4 and a Zero 2 W with an
+MMDVM_HS hat; hardware validation with MOTOTRBO radios is done. [PLAN.md](PLAN.md) lists what is verified and the known gaps.
 
 **Contents:** [Screenshots](#screenshots) · [Try it without hardware](#try-it-without-hardware) ·
 [Features](#features) · [Boards](#boards) · [Build](#build) ·
@@ -172,7 +172,7 @@ docs/               API and package contracts
 
 ## Build
 
-Requirements: Go 1.23+, Node 22+, Docker.
+Requirements: Go 1.21+ (`make` fetches the exact version from `go.mod`), Node 22+, Docker.
 
 ```sh
 make ui          # web/dist (needed by the Go builds)

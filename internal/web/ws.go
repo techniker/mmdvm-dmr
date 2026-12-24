@@ -21,6 +21,35 @@ func (s *Server) accept(w http.ResponseWriter, r *http.Request) (*websocket.Conn
 	return websocket.Accept(w, r, &websocket.AcceptOptions{}) // same-origin enforced by default
 }
 
+// sessionCheck is how often open connections look at their session again.
+const sessionCheck = 5 * time.Second
+
+// watchSession calls cancel once the session of u ended (sign-out, new
+// password, account removed) or its role changed, or, for an anonymous viewer
+// (u is nil), once the public dashboard is switched off. The client reconnects
+// and gets what it is allowed to have then.
+func (s *Server) watchSession(ctx context.Context, cancel func(), r *http.Request, u *model.User, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			ok := false
+			if u == nil {
+				ok = s.node.PublicDashboard()
+			} else if now := s.user(r); now != nil {
+				ok = now.Role == u.Role
+			}
+			if !ok {
+				cancel()
+				return
+			}
+		}
+	}
+}
+
 // events streams engine events as JSON.
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	u := s.user(r)
@@ -35,7 +64,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer c.CloseNow()
-	ctx := c.CloseRead(r.Context())
+	ctx, cancel := context.WithCancel(c.CloseRead(r.Context()))
+	defer cancel()
+	go s.watchSession(ctx, cancel, r, u, s.sessionCheck)
 	sub := s.e.Subscribe()
 	defer s.e.Unsubscribe(sub)
 
@@ -103,6 +134,8 @@ func (s *Server) audioWS(w http.ResponseWriter, r *http.Request) {
 	c.SetReadLimit(64 * 1024)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+
+	go s.watchSession(ctx, cancel, r, u, s.sessionCheck)
 
 	l := s.e.AddListener()
 	defer s.e.RemoveListener(l)

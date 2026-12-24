@@ -1,6 +1,6 @@
 # Architecture and status
 
-Status: 2026-12-24, version 0.1.40. Running on a Raspberry Pi 4 and in field test on a Zero 2 W, both with an MMDVM_HS hat; MOTOTRBO radios (DP4801e, R7).
+Status: 2026-12-24, version 0.1.41. Running on a Raspberry Pi 4 and in field test on a Zero 2 W, both with an MMDVM_HS hat; MOTOTRBO radios (DP4801e, R7).
 
 ## Decisions
 
@@ -29,7 +29,7 @@ modem frame ─► slotTracker (LC/late entry, stream IDs) ─► engine.Observe
 browser mic ─► audio WS ─► PTT session ─► vocoder encode ─► VoiceTx bursts ─► channel Send (modem / peer)
 ```
 
-## Verified (without radio hardware)
+## Verified without radio hardware
 
 - DMR layer 2 against golden vectors from the real MMDVMHost C++ code (FEC, LC, EMB, CSBK, data headers, trellis, AMBE FEC).
 - Data layer against captured Motorola/Hytera packets (ok-dmrlib samples).
@@ -38,7 +38,9 @@ browser mic ─► audio WS ─► PTT session ─► vocoder encode ─► Voic
 - Full voice chain: browser PCM ─► AMBE encode ─► DMR bursts ─► recording ─► WAV decode (440 Hz in, 440 Hz out).
 - ARM binary and vocoder in an emulated armv7 container; SD image builds and verifies.
 
-## Next: hardware validation
+## Hardware validation
+
+Passed (2026-12-24). The checklist, for repeating it after larger changes:
 
 1. Flash the image, boot a Zero 2 W with the hat; check UART (`/dev/ttyAMA0`), modem handshake, OLED, Wi-Fi fallback.
 2. Calibrate TX/RX levels and frequency offset with a radio (BER on the dashboard).
@@ -48,14 +50,13 @@ browser mic ─► audio WS ─► PTT session ─► vocoder encode ─► Voic
 6. Emergency alarm from a real radio: it keeps retrying until an operator acknowledges, then must stop (if not, swap the ID order in `ackEmergencyAlarmLocked`).
 7. IMPRES battery: enable over-the-air battery management in CPS, check registration and percent.
 8. Pull power during a config save; drop Wi-Fi while transmitting; two radios back to back.
-
-9. Pi 4 (runs with the hat): measure vocoder throughput under the 64-bit kernel.
+9. Pi 4: measure vocoder throughput under the 64-bit kernel.
 
 ## Known gaps
 
 See docs/research.md for the evidence behind each item.
 
-- Emergency alarm ack layout is medium confidence (derived, not captured); verify that a radio stops retrying (step 6).
+- Emergency alarm ack layout is derived, not captured (checked with a radio in step 6).
 - Battery level only for Motorola radios with IMPRES batteries (UDP 4012); no other vendor reports it over the air.
 - Motorola proprietary header compression (SAP 9) is not decoded; set radios to "DMR standard" or no compression. Proprietary data headers (DPF 15) in front of a packet are handled.
 - Job tickets: radio tickets are received and logged; the enhanced format, sending tickets and the status workflow wait for a capture from a radio (docs/research.md §6).

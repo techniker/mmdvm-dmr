@@ -79,12 +79,14 @@ type Server struct {
 
 	loginMu   sync.Mutex
 	loginFail map[string][]time.Time
+
+	sessionCheck time.Duration // how often open WebSockets recheck their session
 }
 
 // New builds the handler tree.
 func New(e *engine.Engine, node Node, ui fs.FS, log *slog.Logger) *Server {
 	s := &Server{e: e, st: e.Store(), node: node, ui: ui, log: log, mux: http.NewServeMux(),
-		loginFail: map[string][]time.Time{}}
+		loginFail: map[string][]time.Time{}, sessionCheck: sessionCheck}
 	s.routes()
 	return s
 }
@@ -766,7 +768,12 @@ func (s *Server) putUser(w http.ResponseWriter, r *http.Request, u *model.User) 
 	if req.Username == u.Username && req.Role != "admin" {
 		return nil, errors.New("you cannot remove your own admin role")
 	}
-	if err := s.st.PutUser(req.Username, req.Password, req.Role); err != nil {
+	// A new password signs that user out; the caller's own session stays.
+	keep := ""
+	if ck, err := r.Cookie("sid"); err == nil {
+		keep = ck.Value
+	}
+	if err := s.st.PutUserKeep(req.Username, req.Password, req.Role, keep); err != nil {
 		return nil, err
 	}
 	s.st.Audit(u.Username, "user_put", req.Username, req.Role)

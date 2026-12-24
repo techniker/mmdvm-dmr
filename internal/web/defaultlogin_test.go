@@ -1,11 +1,16 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"time"
+
+	"github.com/coder/websocket"
 
 	"sixtopia.net/mmdvm-dmr/internal/engine"
 	"sixtopia.net/mmdvm-dmr/internal/store"
@@ -79,5 +84,110 @@ func TestDefaultLoginIsLockedUntilPasswordChange(t *testing.T) {
 	}
 	if w := do("POST", "/api/password", `{"password":"another one"}`, mine); w.Code != 409 {
 		t.Fatalf("second change = %d, want 409", w.Code)
+	}
+}
+
+func TestPasswordChangeClosesOpenConnections(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.PutUser("operator", "correct horse", "dispatcher"); err != nil {
+		t.Fatal(err)
+	}
+	e := engine.New(engine.Config{}, st, vocoder.NewPool(nil, 1, nil), nil)
+	defer e.Close()
+	srv := New(e, fakeNode{}, fstest.MapFS{"index.html": {Data: []byte("x")}}, nil)
+	srv.sessionCheck = 20 * time.Millisecond
+	hs := httptest.NewServer(srv)
+	defer hs.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	sid, err := st.NewSession("operator", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := make(chan string, 2)
+	for _, path := range []string{"/api/ws", "/api/audio"} {
+		c, _, err := websocket.Dial(ctx, hs.URL+path, &websocket.DialOptions{HTTPHeader: http.Header{"Cookie": {"sid=" + sid}}})
+		if err != nil {
+			t.Fatal(path, err)
+		}
+		defer c.CloseNow()
+		go func() {
+			for {
+				if _, _, err := c.Read(ctx); err != nil {
+					closed <- path
+					return
+				}
+			}
+		}()
+	}
+	select {
+	case p := <-closed:
+		t.Fatalf("%s closed although the session is valid", p)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if err := st.PutUser("operator", "another horse", "dispatcher"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		select {
+		case <-closed:
+		case <-time.After(5 * time.Second):
+			t.Fatal("connection survived the password change")
+		}
+	}
+}
+
+type publicNode struct {
+	fakeNode
+	public atomic.Bool
+}
+
+func (n *publicNode) PublicDashboard() bool { return n.public.Load() }
+
+func TestPublicDashboardOffClosesAnonymousConnections(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	e := engine.New(engine.Config{}, st, vocoder.NewPool(nil, 1, nil), nil)
+	defer e.Close()
+	n := &publicNode{}
+	n.public.Store(true)
+	srv := New(e, n, fstest.MapFS{"index.html": {Data: []byte("x")}}, nil)
+	srv.sessionCheck = 20 * time.Millisecond
+	hs := httptest.NewServer(srv)
+	defer hs.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, hs.URL+"/api/ws", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		for {
+			if _, _, err := c.Read(ctx); err != nil {
+				return
+			}
+		}
+	}()
+	select {
+	case <-closed:
+		t.Fatal("closed while the dashboard is public")
+	case <-time.After(200 * time.Millisecond):
+	}
+	n.public.Store(false)
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("anonymous connection survived")
 	}
 }

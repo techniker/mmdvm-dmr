@@ -84,6 +84,9 @@ func Open(dir string) (*Store, error) {
 		return nil, fmt.Errorf("factory login state: %w", err)
 	}
 	s.factoryLogin.Store(pending)
+	if err := s.dropStaleFactoryLogin(); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -198,6 +201,32 @@ func (s *Store) EnsureDefaultLogin() error {
 // i.e. the device has not been set up.
 func (s *Store) DefaultLoginActive() bool { return s.factoryLogin.Load() }
 
+// dropStaleFactoryLogin removes the factory account when another admin exists.
+// Version 0.1.39 left it behind when a device was provisioned after its first
+// start.
+func (s *Store) dropStaleFactoryLogin() error {
+	if !s.factoryLogin.Load() {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var n int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM users WHERE role='admin' AND username<>?`, DefaultUser).Scan(&n); err != nil || n == 0 {
+		return err
+	}
+	if _, err := endFactoryLogin(tx, "", true); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.factoryLogin.Store(false)
+	return nil
+}
+
 // endFactoryLogin ends the factory state inside tx and signs out everyone who
 // used the well-known password, except session keep. With remove the account
 // goes as well. It reports whether the state was active; the caller clears
@@ -225,9 +254,15 @@ func validRole(r string) bool { return r == "admin" || r == "dispatcher" || r ==
 
 // PutUser creates or updates a user. Empty password keeps the existing hash.
 // A new password for the factory account, or another admin account next to it,
-// ends the factory login.
+// ends the factory login. A new password signs the user out everywhere.
 func (s *Store) PutUser(username, password, role string) error {
 	return s.putUser(username, password, role, "")
+}
+
+// PutUserKeep is PutUser for a user changing their own password: session keep
+// stays signed in.
+func (s *Store) PutUserKeep(username, password, role, keep string) error {
+	return s.putUser(username, password, role, keep)
 }
 
 // SetFirstPassword replaces the factory password; only session keep stays
@@ -268,6 +303,9 @@ func (s *Store) putUser(username, password, role, keep string) error {
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.Exec(`INSERT INTO users(username,hash,role) VALUES(?,?,?)
 		ON CONFLICT(username) DO UPDATE SET hash=excluded.hash, role=excluded.role`, username, string(h), role); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM sessions WHERE username=? AND id<>?`, username, keep); err != nil {
 		return err
 	}
 	ended := false
