@@ -2,7 +2,7 @@
   import Icon from './Icon.svelte';
   import type { Command, CommandType } from '../lib/types';
   import { api } from '../lib/api';
-  import { app, can, commands, toast } from '../lib/state.svelte';
+  import { app, can, commands, subscribers, toast } from '../lib/state.svelte';
   import { audio, saveTarget } from '../lib/audio/engine.svelte';
   import { fmtAge } from '../lib/format';
 
@@ -25,6 +25,8 @@
     return !!c && c.type === 'locate_periodic' && c.state !== 'failed' && c.state !== 'timeout';
   });
   const allowed = $derived(can('dispatcher'));
+  const admin = $derived(can('admin'));
+  const inhibited = $derived(!!subscribers.get(radio)?.inhibited);
 
   const LABEL: Record<CommandType, string> = {
     radio_check: 'Radio check',
@@ -33,6 +35,9 @@
     locate_stop: 'Tracking stop',
     battery: 'Battery read',
     call_alert: 'Call alert',
+    inhibit: 'Disable radio',
+    uninhibit: 'Enable radio',
+    remote_monitor: 'Remote monitor',
   };
   const STATE_TEXT: Record<Command['state'], string> = {
     pending: 'sending',
@@ -61,6 +66,15 @@
     } finally {
       busy = null;
     }
+  }
+
+  function control(type: 'inhibit' | 'uninhibit' | 'remote_monitor') {
+    const ask = {
+      inhibit: `Disable radio ${radio} over the air? It can then neither transmit nor receive, not even an emergency call, until it is enabled again from here or with the programming software.`,
+      uninhibit: `Enable radio ${radio} over the air?`,
+      remote_monitor: `Open the microphone of radio ${radio}? The radio transmits what is heard around it, without telling its user. Only do this where you are allowed to.`,
+    }[type];
+    if (confirm(ask)) run(type);
   }
 
   function callPrivate() {
@@ -143,9 +157,36 @@
     </button>
     {#if !compact}<span class="st blank" aria-hidden="true">&nbsp;</span>{/if}
   </div>
+  {#if admin && !compact}
+    <div class="act">
+      <button class="small" disabled={busy !== null} onclick={() => control('remote_monitor')} title="Open the radio's microphone and listen">
+        <Icon name="speaker" size={18} />Monitor<span class="sr-only">Remote monitor</span>
+      </button>
+      {@render status(['remote_monitor'])}
+    </div>
+    <div class="act">
+      <button class="small" class:danger={!inhibited} disabled={busy !== null} onclick={() => control('inhibit')} title="Disable the radio over the air">
+        Disable<span class="sr-only">radio</span>
+      </button>
+      {@render status(['inhibit'])}
+    </div>
+    <div class="act">
+      <button class="small" class:primary={inhibited} disabled={busy !== null} onclick={() => control('uninhibit')} title="Enable the radio over the air">
+        Enable<span class="sr-only">radio</span>
+      </button>
+      {@render status(['uninhibit'])}
+    </div>
+  {/if}
 </div>
+{#if inhibited}<p class="off" role="status">This radio is disabled.</p>{/if}
 
 <style>
+  .off {
+    margin: 6px 0 0;
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    color: var(--bad);
+  }
   .actions {
     display: flex;
     flex-wrap: wrap;

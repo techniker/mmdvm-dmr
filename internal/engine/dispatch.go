@@ -233,6 +233,12 @@ func (e *Engine) SendCommand(typ string, target uint32, params map[string]any, u
 		return model.Command{}, errors.New("no channel available")
 	}
 	c := targets[0]
+	switch typ {
+	case "inhibit", "uninhibit", "remote_monitor":
+		if err := e.controlTarget(target); err != nil {
+			return model.Command{}, err
+		}
+	}
 	now := time.Now().UTC()
 	cmd := model.Command{ID: store.NewID(), Type: typ, Target: target, State: "sent", Params: params,
 		TS: now, Updated: now, Dispatcher: user, Channel: c.spec.ID}
@@ -269,6 +275,23 @@ func (e *Engine) SendCommand(typ string, target uint32, params map[string]any, u
 		put24(cs.Data[5:], e.cfg.DispatcherID)
 		e.sendCSBKLocked(c, cs, target, e.cfg.DataPreambles)
 		pc.timeout = 8 * time.Second
+	case "inhibit":
+		e.sendExtFunctionLocked(c, extInhibit, target)
+		pc.timeout = 8 * time.Second
+	case "uninhibit":
+		e.sendExtFunctionLocked(c, extUninhibit, target)
+		pc.timeout = 8 * time.Second
+	case "remote_monitor":
+		if e.cfg.RemoteMonitorFrame == "" {
+			return model.Command{}, errors.New("no remote monitor frame configured (Settings, Dispatch)")
+		}
+		t, err := ParseCSBKTemplate(e.cfg.RemoteMonitorFrame)
+		if err != nil {
+			return model.Command{}, fmt.Errorf("remote monitor frame: %w", err)
+		}
+		// The radio answers by calling the dispatcher privately.
+		e.sendCSBKLocked(c, t.build(target, e.cfg.DispatcherID), target, e.cfg.DataPreambles)
+		pc.timeout = 15 * time.Second
 	case "battery":
 		e.requestBatteryLocked(c, target)
 		pc.timeout = 45 * time.Second
@@ -333,6 +356,11 @@ func (e *Engine) lrrpResultLocked(src uint32, r dmrdata.LRRPReport) {
 
 func (e *Engine) tickCommandsLocked(now time.Time) {
 	for _, pc := range e.cmds {
+		// Still waiting for a free channel: the radio cannot answer yet.
+		if c, ok := e.chans[pc.cmd.Channel]; ok && len(c.pending) > 0 {
+			pc.sentAt = now
+			continue
+		}
 		if now.Sub(pc.sentAt) > pc.timeout {
 			e.finishCmdLocked(pc, "timeout", nil)
 		}

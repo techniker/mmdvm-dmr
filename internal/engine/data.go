@@ -419,7 +419,13 @@ func (e *Engine) handlePacketLocked(c *channel, pkt dmrdata.Packet) {
 			e.bmsLocked(c, pkt, u, b)
 		}
 	case portHyteraLoc:
-		if loc, err := dmrdata.ParseHyteraLocation(u.Payload); err == nil && loc.Valid {
+		loc, err := dmrdata.ParseHyteraLocation(u.Payload)
+		if err != nil {
+			// Report types we do not read may carry more than a position.
+			e.log.Info("Hytera location service not understood", "src", pkt.Src, "err", err, "payload", fmt.Sprintf("%x", u.Payload))
+			return
+		}
+		if loc.Valid {
 			spd, hdg := loc.SpeedKmh, loc.Heading
 			p := model.Position{ID: pkt.Src, TS: time.Now().UTC(), Lat: loc.Lat, Lon: loc.Lon,
 				SpeedKmh: &spd, Heading: &hdg, Source: "hytera"}
@@ -429,7 +435,12 @@ func (e *Engine) handlePacketLocked(c *channel, pkt dmrdata.Packet) {
 			e.positionLocked(p)
 		}
 	case portHyteraText:
-		if t, err := dmrdata.ParseHyteraText(u.Payload); err == nil && t.Text != "" {
+		t, err := dmrdata.ParseHyteraText(u.Payload)
+		if err != nil {
+			e.log.Info("Hytera text service not understood", "src", pkt.Src, "err", err, "payload", fmt.Sprintf("%x", u.Payload))
+			return
+		}
+		if t.Text != "" {
 			e.inboundTextLocked(c, pkt.Src, pkt.Dst, pkt.Group, t.Text)
 		}
 	default:
@@ -551,23 +562,32 @@ func (e *Engine) csbkLocked(c *channel, b Burst) {
 		if cs.FID == fidMotorola && cs.Dst() == e.cfg.DispatcherID {
 			radio := cs.Src()
 			e.touchSubscriber(radio, c.spec.ID, b.At)
+			if svc := cs.Data[0] & 0x3F; svc != csbkCallAlert && svc != csbkCallEmergency {
+				e.logCSBK(cs, b.Origin)
+			}
 			e.callAlertAckLocked(radio)
 		}
 	case csbkRadioCheck:
 		// Bytes 4-6 = checker, 7-9 = checked radio; byte 3 = 0x00 request, 0x80 answer.
-		if cs.Data[1] == 0x80 {
+		if cs.FID == fidMotorola && (cs.Data[1] == extInhibitAck || cs.Data[1] == extUninhibitAck) {
+			radio := cs.Src()
+			e.touchSubscriber(radio, c.spec.ID, b.At)
+			e.inhibitAnswerLocked(radio, cs.Data[1] == extInhibitAck)
+		} else if cs.Data[1] == extCheckAck {
 			responder := cs.Src()
 			e.touchSubscriber(responder, c.spec.ID, b.At)
 			e.radioCheckAnswerLocked(responder)
-		} else if cs.Data[1] == 0x00 && cs.FID == fidMotorola && b.Origin != "dispatcher" &&
+		} else if cs.Data[1] == extCheck && cs.FID == fidMotorola && b.Origin != "dispatcher" &&
 			e.cfg.DispatcherID != 0 && cs.Src() == e.cfg.DispatcherID {
 			checker := cs.Dst()
 			e.touchSubscriber(checker, c.spec.ID, b.At)
 			e.answerRadioCheckLocked(c, cs, checker)
+		} else if cs.Data[1] != extCheck {
+			e.logCSBK(cs, b.Origin)
 		}
 	case csbkPreamble:
 	default:
-		e.log.Debug("csbk", "opcode", fmt.Sprintf("0x%02X", cs.Opcode), "fid", cs.FID, "src", cs.Src(), "dst", cs.Dst())
+		e.logCSBK(cs, b.Origin)
 	}
 }
 

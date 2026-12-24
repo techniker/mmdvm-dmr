@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, hash TEXT NOT NULL,
 CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, username TEXT NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS subscribers (id INTEGER PRIMARY KEY, callsign TEXT, name TEXT, unit TEXT, notes TEXT,
   vendor TEXT, online INTEGER DEFAULT 0, last_seen INTEGER, last_channel TEXT,
-  pos_json TEXT, battery_json TEXT);
+  pos_json TEXT, battery_json TEXT, inhibited INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS calls (id TEXT PRIMARY KEY, channel TEXT, slot INTEGER, src INTEGER, dst INTEGER,
   type TEXT, emergency INTEGER, start INTEGER, end INTEGER, duration_ms INTEGER, ber REAL, rssi REAL,
   talker_alias TEXT, pos_json TEXT, origin TEXT, dispatcher TEXT, tags TEXT DEFAULT '[]', notes TEXT,
@@ -78,6 +78,9 @@ func Open(dir string) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
+	if err := addColumn(db, "subscribers", "inhibited", "INTEGER DEFAULT 0"); err != nil {
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
 	s := &Store{db: db, dir: dir, recDir: filepath.Join(dir, "recordings")}
 	var pending bool
 	if _, err := s.GetJSON(factoryLoginKey, &pending); err != nil {
@@ -88,6 +91,16 @@ func Open(dir string) (*Store, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+// addColumn extends a table created by an earlier version.
+func addColumn(db *sql.DB, table, col, def string) error {
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name=?`, table, col).Scan(&n); err != nil || n > 0 {
+		return err
+	}
+	_, err := db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + col + ` ` + def)
+	return err
 }
 
 // Close closes the database.
@@ -439,7 +452,7 @@ func scanSub(sc interface{ Scan(...any) error }) (model.Subscriber, error) {
 	var cs, name, unit, notes, vendor, ch, pos, bat sql.NullString
 	var online int
 	var last sql.NullInt64
-	if err := sc.Scan(&sub.ID, &cs, &name, &unit, &notes, &vendor, &online, &last, &ch, &pos, &bat); err != nil {
+	if err := sc.Scan(&sub.ID, &cs, &name, &unit, &notes, &vendor, &online, &last, &ch, &pos, &bat, &sub.Inhibited); err != nil {
 		return sub, err
 	}
 	sub.Callsign, sub.Name, sub.Unit, sub.Notes, sub.Vendor, sub.LastChannel = cs.String, name.String, unit.String, notes.String, vendor.String, ch.String
@@ -460,7 +473,7 @@ func scanSub(sc interface{ Scan(...any) error }) (model.Subscriber, error) {
 	return sub, nil
 }
 
-const subCols = `id, callsign, name, unit, notes, vendor, online, last_seen, last_channel, pos_json, battery_json`
+const subCols = `id, callsign, name, unit, notes, vendor, online, last_seen, last_channel, pos_json, battery_json, COALESCE(inhibited,0)`
 
 func (s *Store) Subscribers() ([]model.Subscriber, error) {
 	rows, err := s.db.Query(`SELECT ` + subCols + ` FROM subscribers ORDER BY COALESCE(last_seen,0) DESC LIMIT 5000`)
@@ -507,6 +520,11 @@ func (s *Store) SetOnline(id uint32, online bool) {
 		v = 1
 	}
 	_, _ = s.db.Exec(`INSERT INTO subscribers(id,online) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET online=excluded.online`, id, v)
+}
+
+// SetInhibited records whether a radio confirmed being disabled over the air.
+func (s *Store) SetInhibited(id uint32, inhibited bool) {
+	_, _ = s.db.Exec(`INSERT INTO subscribers(id,inhibited) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET inhibited=excluded.inhibited`, id, inhibited)
 }
 
 func (s *Store) SetBattery(id uint32, b model.Battery) {

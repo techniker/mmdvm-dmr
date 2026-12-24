@@ -20,7 +20,7 @@ import { WebSocketServer } from 'ws';
 const PORT = Number(process.env.PORT ?? 8787);
 const MODE = process.env.MOCK_MODE === 'hub' ? 'hub' : 'edge';
 const EMERGENCY_SEC = Number(process.env.MOCK_EMERGENCY_SEC ?? 90);
-const VERSION = '0.1.41';
+const VERSION = '0.1.42';
 const DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist');
 
 const now = () => Date.now();
@@ -144,7 +144,7 @@ if (MODE === 'edge') {
       rxFreq: Math.round(mhz * 1e6),
       txFreq: Math.round(mhz * 1e6),
       slots: slots.length,
-      software: 'MMDVM_HS_Hat 1.6.1 / dmr-edge 0.1.41',
+      software: 'MMDVM_HS_Hat 1.6.1 / dmr-edge 0.1.42',
       lastPing: iso(now() - (online ? 2000 : 3 * 3600_000)),
     });
     for (const s of slots) addChannel(`${id}:${s}`, `${cs} TS${s}`, cs, s, online);
@@ -632,6 +632,8 @@ function setCmd(c, patch) {
   Object.assign(c, patch, { updated: iso() });
   emit('command', c);
 }
+const ADMIN_COMMANDS = ['inhibit', 'uninhibit', 'remote_monitor'];
+const COMMAND_TYPES = ['radio_check', 'locate', 'locate_periodic', 'locate_stop', 'battery', 'call_alert', ...ADMIN_COMMANDS];
 function runCommand(c, params) {
   setTimeout(() => setCmd(c, { state: 'sent' }), 400);
   const sub = subscribers.get(c.target);
@@ -641,6 +643,17 @@ function runCommand(c, params) {
     switch (c.type) {
       case 'radio_check':
         setCmd(c, { state: 'acked', result: { rssi: rint(-110, -70) } });
+        break;
+      case 'battery':
+      case 'call_alert':
+      case 'remote_monitor':
+        setCmd(c, { state: 'acked' });
+        break;
+      case 'inhibit':
+      case 'uninhibit':
+        sub.inhibited = c.type === 'inhibit';
+        emit('subscriber', sub);
+        setCmd(c, { state: 'acked' });
         break;
       case 'locate':
         stepRadio(c.target, 5);
@@ -928,7 +941,9 @@ route('GET', '/api/commands', 'viewer', (req, res, { q }) =>
 );
 route('POST', '/api/commands', 'dispatcher', async (req, res, { user }) => {
   const b = await readBody(req);
-  if (!['radio_check', 'locate', 'locate_periodic', 'locate_stop'].includes(b?.type) || !b?.target) return err(res, 400, 'bad command');
+  if (!COMMAND_TYPES.includes(b?.type) || !b?.target) return err(res, 400, 'bad command');
+  if (ADMIN_COMMANDS.includes(b.type) && user.role !== 'admin') return err(res, 403, 'insufficient role');
+  if (b.type === 'remote_monitor' && !config.dispatch.remoteMonitorFrame) return err(res, 400, 'no remote monitor frame configured (Settings, Dispatch)');
   const c = { id: uid('k'), type: b.type, target: Number(b.target), state: 'pending', ts: iso(), updated: iso(), dispatcher: user.username };
   commands.set(c.id, c);
   emit('command', c);

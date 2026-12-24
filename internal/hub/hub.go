@@ -40,16 +40,18 @@ type Config struct {
 		Peers    []PeerCfg `json:"peers"`
 	} `json:"homebrew"`
 	Dispatch struct {
-		HangTimeMs       int               `json:"hangTimeMs"`
-		PTTTimeoutSec    int               `json:"pttTimeoutSec"`
-		ARSEnabled       bool              `json:"arsEnabled"`
-		LocatePeriodSec  int               `json:"locatePeriodSec"`
-		BatteryPollMin   int               `json:"batteryPollMin"`
-		DataPreambleMs   int               `json:"dataPreambleMs"`
-		EmergencyAutoAck bool              `json:"emergencyAutoAck"`
-		RetentionDays    int               `json:"retentionDays"`
-		Talkgroups       []model.Talkgroup `json:"talkgroups"`
-		Bridge           bool              `json:"bridge"` // forward group calls between hotspots
+		HangTimeMs       int  `json:"hangTimeMs"`
+		PTTTimeoutSec    int  `json:"pttTimeoutSec"`
+		ARSEnabled       bool `json:"arsEnabled"`
+		LocatePeriodSec  int  `json:"locatePeriodSec"`
+		BatteryPollMin   int  `json:"batteryPollMin"`
+		DataPreambleMs   int  `json:"dataPreambleMs"`
+		EmergencyAutoAck bool `json:"emergencyAutoAck"`
+		// RemoteMonitorFrame: see engine.ParseCSBKTemplate.
+		RemoteMonitorFrame string            `json:"remoteMonitorFrame"`
+		RetentionDays      int               `json:"retentionDays"`
+		Talkgroups         []model.Talkgroup `json:"talkgroups"`
+		Bridge             bool              `json:"bridge"` // forward group calls between hotspots
 	} `json:"dispatch"`
 	Web struct {
 		PublicDashboard bool `json:"publicDashboard"`
@@ -82,7 +84,8 @@ func EngineConfig(c Config) engine.Config {
 		LocatePeriod:  time.Duration(c.Dispatch.LocatePeriodSec) * time.Second,
 		BatteryPoll:   time.Duration(c.Dispatch.BatteryPollMin) * time.Minute,
 		DataPreambles: c.Dispatch.DataPreambleMs / 60, EmergencyAutoAck: c.Dispatch.EmergencyAutoAck,
-		RecordRetention: time.Duration(c.Dispatch.RetentionDays) * 24 * time.Hour, Talkgroups: c.Dispatch.Talkgroups}
+		RemoteMonitorFrame: c.Dispatch.RemoteMonitorFrame,
+		RecordRetention:    time.Duration(c.Dispatch.RetentionDays) * 24 * time.Hour, Talkgroups: c.Dispatch.Talkgroups}
 }
 
 // LoadConfig reads the config or returns defaults.
@@ -430,6 +433,11 @@ func (n *Node) PutConfig(raw json.RawMessage) (any, bool, error) {
 	}
 	if next.Node.DispatcherID > 0xFFFFFF {
 		return nil, false, errors.New("node.dispatcherId must be a 24-bit DMR ID")
+	}
+	if f := next.Dispatch.RemoteMonitorFrame; f != "" {
+		if _, err := engine.ParseCSBKTemplate(f); err != nil {
+			return nil, false, fmt.Errorf("dispatch.remoteMonitorFrame: %w", err)
+		}
 	}
 	b, _ := json.MarshalIndent(next, "", "  ")
 	if err := sysutil.WriteFileAtomic(n.cfgPath, b, 0o600); err != nil {

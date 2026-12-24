@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from '../components/Icon.svelte';
+  import RadioActions from '../components/RadioActions.svelte';
   import SelectionBar from '../components/SelectionBar.svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import type { Subscriber } from '../lib/types';
@@ -231,6 +232,9 @@
                 <button class="small ghost" onclick={() => (editing = null)}>Cancel</button>
               </td>
             </tr>
+            {#if can('dispatcher')}
+              <tr><td colspan="11"><RadioActions radio={s.id} /></td></tr>
+            {/if}
           {:else}
             <tr class:picked={picked.has(s.id)}>
               {#if canEdit}
@@ -241,7 +245,7 @@
               {/if}
               <td><i class="dot" class:on={s.online} title={s.online ? 'Registered (ARS)' : 'Not registered'}></i></td>
               <td class="num">{s.id}</td>
-              <td><strong>{s.callsign ?? '–'}</strong></td>
+              <td><strong>{s.callsign ?? '–'}</strong>{#if s.inhibited}<div class="sub q-poor">disabled</div>{/if}</td>
               <td>{s.name ?? ''}</td>
               <td>{s.unit ?? ''}</td>
               <td class="muted notes">{s.notes ?? ''}</td>

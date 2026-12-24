@@ -16,7 +16,7 @@ Both share one Go engine and one web UI.
 
 ![Dispatcher console with two active channels, caller details, messages and push-to-talk](docs/screenshots/console.png)
 
-**Status:** version 0.1.41, running on a Raspberry Pi 4 and a Zero 2 W with an
+**Status:** version 0.1.42, running on a Raspberry Pi 4 and a Zero 2 W with an
 MMDVM_HS hat; hardware validation with MOTOTRBO radios is done. [PLAN.md](PLAN.md) lists what is verified and the known gaps.
 
 **Contents:** [Screenshots](#screenshots) · [Try it without hardware](#try-it-without-hardware) ·
@@ -77,6 +77,8 @@ go run ./cmd/dmr-fakespot -hub 127.0.0.1:62031 -password <password> -dispatcher 
 | Hytera location and text, ETSI short data text (receive) | ✓ | ✓ |
 | Radio check (CSBK), emergency alarm acknowledgement on air | ✓ | ✓ |
 | Battery level (Motorola IMPRES, UDP 4012), periodic and on demand | ✓ | ✓ |
+| Disable / enable a radio over the air (Motorola, admin only) | ✓ | ✓ |
+| Remote monitor (Motorola, admin only; needs a captured frame, see below) | ✓ | ✓ |
 | Call alerts (page a radio, radios page the dispatcher) | ✓ | ✓ |
 | Announcements: uploaded audio files, text to speech (Piper / eSpeak NG), stoppable | ✓ | ✓ |
 | Scheduled station ID and time/date announcements | ✓ | ✓ |
@@ -102,8 +104,22 @@ analog FM audio. Analog FM therefore goes through a separate radio on a sound
 card; POCSAG (2FSK at 1200 bit/s) is sent by the hat itself, between DMR traffic.
 
 Battery level comes from Motorola IMPRES over-the-air battery management
-(UDP 4012, radios with IMPRES batteries). No other vendor reports battery over
-the air; see docs/research.md.
+(UDP 4012, radios with IMPRES batteries). For Hytera no published format was
+found; unknown Hytera reports are written to the log with their payload. See
+docs/research.md.
+
+Disable and Enable use the Motorola inhibit signalling; the radio must allow it
+in its programming, and its confirmation is shown in the directory. The buttons
+are in the caller panel and, for any radio, under Edit in the directory. A disabled
+radio cannot make emergency calls. Try it on a spare radio first: without an
+answer over the air, only the programming software enables a radio again.
+
+Remote monitor opens a radio's microphone; the radio then calls the dispatcher.
+Motorola has not published the frame, so it has to be captured once: send a
+remote monitor request from a radio that has the function, find `unknown
+signalling` in the log and enter the frame under Settings, Dispatch, with
+`TTTTTT` for the target ID and `SSSSSS` for the sender ID. Listening in without
+consent is a criminal offence in many countries (Germany: §201 StGB).
 
 ## Boards
 

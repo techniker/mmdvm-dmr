@@ -13,17 +13,25 @@ Bytes are the 12-byte CSBK: 0 = LB/PF/opcode, 1 = FID, 2–9 data, 10–11 CRC-C
 | Radio check request | `A4 10 00 00 <checker 3> <checked 3>` | H (on-air capture) | yes, test against capture |
 | Radio check answer | same, byte 3 = `0x80` | H | yes |
 | Emergency alarm | `A7 10 xx 00 <group 3> <radio 3>` | H for IDs | yes |
-| Emergency alarm ack | `A0 10 A7 00 <radio 3> <acknowledger 3>` (opcode 0x20, byte 2 = 0x80 \| 0x27) | M | yes, sent when an operator acknowledges (`emergencyAutoAck`, default on) |
+| Emergency alarm ack | `A0 10 A7 00 <radio 3> <acknowledger 3>` (opcode 0x20, byte 2 = 0x80 \| 0x27) | H (confirmed with a radio, 2026-12-24) | yes, sent when an operator acknowledges (`emergencyAutoAck`, default on) |
 | Call alert / ack | 0x1F: `<alerted> <caller>`; 0x20: `<caller> <alerted>` | H for IDs | not used |
-| Inhibit / uninhibit | 0x24 with byte 3 = 0x7F / 0x7E, acks 0xFF / 0xFE | M | deliberately not implemented |
-| Remote monitor | not public | – | no |
+| Inhibit / uninhibit | `A4 10 00 7F` / `7E <sender 3> <target 3>`; the radio returns the frame with byte 3 = `0xFF` / `0xFE` | M (function codes from dvmhost; ID order as in the captured radio check, same opcode) | yes, not yet tried on a radio |
+| Remote monitor | not public | – | with a captured frame (`dispatch.remoteMonitorFrame`) |
 
 - The repeater never acknowledges an alarm itself; an "acknowledging supervisor"
   radio does (System Planner §2.3.4). The hub takes that role, but only once an
   operator presses Acknowledge (or Clear); later alarm retries are answered again. Only one
   acknowledger per group/slot: turn `emergencyAutoAck` off if a supervisor radio
-  exists. If a radio keeps repeating despite the ack, the ID order of bytes 4–9
-  is the first thing to swap.
+  exists.
+- A disabled radio still answers uninhibit and remote monitor (System Planner).
+- Remote monitor: the target radio starts a private call to the requester (System
+  Planner), which is how the command is counted as answered. The frame is in none
+  of dvmhost, node-dmr-lib, ok-dmrlib, dmr-kaitai, dsd-fme, dsd-neo, SDRTrunk,
+  dmrgo, RadioFoundry and Moto.Net (checked 2026-12-24); IPSC only has the call
+  types 0x4D/0x4E for it. Unknown vendor CSBKs are logged as `unknown signalling`
+  with all 10 bytes and both IDs.
+- Hytera inhibit and remote monitor exist as RCP commands on the wired/IP side
+  (0x0849/0x084A, 0x0834); the on-air frames are not published.
 - Radio behaviour: *Alarm Only* and *Alarm and Call* retry (impolite, then polite)
   until acked or retries exhausted; *Alarm with Voice to Follow* sends one alarm,
   unacknowledged, then hot-mic.
@@ -60,7 +68,7 @@ SDRTrunk `lrrp/token/ResponseCode.java`; ok-dmrlib tests.
 
 ## 3. Battery level
 
-Only one over-the-air method exists: **Motorola IMPRES over-the-air battery
+The one method with a known format is **Motorola IMPRES over-the-air battery
 management, UDP 4012** (MOTOTRBO with IMPRES/IMPRES 2 batteries, codeplug option
 "over-the-air battery management", ARS pointing at the dispatcher).
 Exchange: DISCOVERY `01 00` → REGISTRATION → ACK `03 02 <RC4 hash of reg. ID>`
@@ -70,8 +78,14 @@ against six real pcaps (node-dmr-lib dumps); polled every `batteryPollMin`
 (default 15 min) plus a manual "Battery" action. Non-IMPRES batteries report
 status 0x07 and are shown as such; radios in a charger report 0x02.
 
-Not available over the air: Hytera (RRS, location, telemetry carry no battery),
-Anytone, TYT/Retevis, Kenwood, Icom, Caltta, Ailunce; Motorola LRRP, ARRP and
+**Hytera: open.** The published descriptions of RRS, location, telemetry and text
+(ok-dmrlib, dmr-kaitai) have no battery level field; text acknowledgements only have a
+result code 0x06 "low battery". Location reports 0xA003/0xA004/0xD005, however,
+are described inconsistently ("variable data", "RSSI", "GPS and Bluetooth"), so newer
+radios may report it there. Hytera payloads that are not understood are
+logged in full; a log from such a radio is needed to go on.
+
+No over-the-air battery format known: Anytone, TYT/Retevis, Kenwood, Icom, Caltta, Ailunce; Motorola LRRP, ARRP and
 telemetry carry none either. TRBOnet Swift option boards can report battery but
 use an unpublished format.
 

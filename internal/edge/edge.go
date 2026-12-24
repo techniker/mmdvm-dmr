@@ -81,7 +81,8 @@ func EngineConfig(c Config) engine.Config {
 		LocatePeriod:  time.Duration(c.Dispatch.LocatePeriodSec) * time.Second,
 		BatteryPoll:   time.Duration(c.Dispatch.BatteryPollMin) * time.Minute,
 		DataPreambles: c.Dispatch.DataPreambleMs / 60, EmergencyAutoAck: c.Dispatch.EmergencyAutoAck,
-		RecordRetention: time.Duration(c.Dispatch.RetentionDays) * 24 * time.Hour, Talkgroups: c.Dispatch.Talkgroups,
+		RemoteMonitorFrame: c.Dispatch.RemoteMonitorFrame,
+		RecordRetention:    time.Duration(c.Dispatch.RetentionDays) * 24 * time.Hour, Talkgroups: c.Dispatch.Talkgroups,
 		BasicPrivacyKey: uint8(c.Dispatch.BasicPrivacyKey), BasicPrivacyTX: c.Dispatch.BasicPrivacyTX,
 		PrivacyKeys: epKeys(c.Dispatch.PrivacyKeys), EnhancedPrivacyTxKey: uint8(c.Dispatch.EnhancedPrivacyTxKey)}
 }

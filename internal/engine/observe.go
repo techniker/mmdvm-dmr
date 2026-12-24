@@ -176,6 +176,9 @@ func (e *Engine) startCallLocked(c *channel, b Burst, src, dst uint32, private, 
 	e.touchSubscriber(src, c.spec.ID, b.At)
 	e.emitLocked("call_start", *rec)
 	e.emitLocked("channel", e.channelView(c))
+	if private && dst == e.cfg.DispatcherID && b.Origin != "dispatcher" {
+		e.finishCommandsLocked("remote_monitor", src)
+	}
 	if emergency {
 		e.raiseEmergencyLocked(src, c.spec.ID, "call")
 	}

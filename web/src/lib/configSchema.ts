@@ -136,6 +136,7 @@ const edge: Section[] = [
       { key: 'batteryPollMin', label: 'Battery query interval', type: 'number', unit: 'min', hint: 'Motorola IMPRES batteries over the air (UDP 4012). 0 turns it off.' },
       { key: 'dataPreambleMs', label: 'Data preamble', type: 'number', unit: 'ms', hint: 'Wakes radios in battery-save mode before data. 120–360 ms is enough unless radios scan (then ~960 ms).' },
       { key: 'emergencyAutoAck', label: 'Acknowledge emergency alarms on air', type: 'bool', hint: 'When an operator presses Acknowledge, the radio receives the on-air acknowledgement and stops repeating its alarm. Turn off if a supervisor radio on the same group acknowledges alarms.' },
+      { key: 'remoteMonitorFrame', label: 'Remote monitor frame', type: 'text', hint: 'Signalling frame that opens a radio\'s microphone: 8 hex digits, then TTTTTT (target) and SSSSSS (sender) in the order the radios use. Send a remote monitor request from a radio and look for "unknown signalling" in the log. Empty turns the function off.' },
       {
         key: 'basicPrivacyKey',
         label: 'Basic Privacy key',
@@ -276,6 +277,7 @@ const hub: Section[] = [
       { key: 'batteryPollMin', label: 'Battery query interval', type: 'number', unit: 'min', hint: 'Motorola IMPRES batteries over the air (UDP 4012). 0 turns it off.' },
       { key: 'dataPreambleMs', label: 'Data preamble', type: 'number', unit: 'ms', hint: 'Wakes radios in battery-save mode before data. 120–360 ms is enough unless radios scan (then ~960 ms).' },
       { key: 'emergencyAutoAck', label: 'Acknowledge emergency alarms on air', type: 'bool', hint: 'Acts as the acknowledging supervisor so radios stop repeating the alarm. Turn off if a supervisor radio on the same group does this.' },
+      { key: 'remoteMonitorFrame', label: 'Remote monitor frame', type: 'text', hint: 'Signalling frame that opens a radio\'s microphone: 8 hex digits, then TTTTTT (target) and SSSSSS (sender) in the order the radios use. Send a remote monitor request from a radio and look for "unknown signalling" in the log. Empty turns the function off.' },
     ],
   },
   {

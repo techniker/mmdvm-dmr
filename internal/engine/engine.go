@@ -62,8 +62,11 @@ type Config struct {
 	DataPreambles    int           // preamble CSBKs before data
 	BatteryPoll      time.Duration // IMPRES battery query interval (0 = off)
 	EmergencyAutoAck bool          // acknowledge MOTOTRBO emergency alarms on air once an operator acknowledges them
-	RecordRetention  time.Duration
-	Talkgroups       []model.Talkgroup
+	// RemoteMonitorFrame is the CSBK that makes a radio open its microphone
+	// and call back (see ParseCSBKTemplate); empty = not available.
+	RemoteMonitorFrame string
+	RecordRetention    time.Duration
+	Talkgroups         []model.Talkgroup
 	// BasicPrivacyKey is the Motorola Basic Privacy key number (1..255, 0 =
 	// none): received BP calls are decrypted with it; with BasicPrivacyTX
 	// the dispatcher's own voice is sent encrypted.

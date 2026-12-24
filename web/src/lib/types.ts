@@ -125,6 +125,8 @@ export interface Subscriber {
   lastSeen?: string;
   lastChannel?: string;
   position?: Position;
+  /** The radio confirmed being disabled over the air. */
+  inhibited?: boolean;
   battery?: { percent?: number; voltage?: number; tempC?: number; status?: string; serial?: string; ts: string };
 }
 
@@ -160,7 +162,7 @@ export interface Emergency {
   position?: Position;
 }
 
-export type CommandType = 'radio_check' | 'locate' | 'locate_periodic' | 'locate_stop' | 'battery' | 'call_alert';
+export type CommandType = 'radio_check' | 'locate' | 'locate_periodic' | 'locate_stop' | 'battery' | 'call_alert' | 'inhibit' | 'uninhibit' | 'remote_monitor';
 
 export interface Command {
   id: string;

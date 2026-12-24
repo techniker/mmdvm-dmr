@@ -1,6 +1,6 @@
 # Architecture and status
 
-Status: 2026-12-24, version 0.1.41. Running on a Raspberry Pi 4 and in field test on a Zero 2 W, both with an MMDVM_HS hat; MOTOTRBO radios (DP4801e, R7).
+Status: 2026-12-24, version 0.1.42. Running on a Raspberry Pi 4 and in field test on a Zero 2 W, both with an MMDVM_HS hat; MOTOTRBO radios (DP4801e, R7).
 
 ## Decisions
 
@@ -47,7 +47,7 @@ Passed (2026-12-24). The checklist, for repeating it after larger changes:
 3. Radio voice both directions; browser PTT to a radio; check simplex sync (MS-sourced) on the radio.
 4. Motorola CPS: ARS/TMS server ID = dispatcher ID; test registration, text with receipt, locate, periodic tracking.
 5. Confirmed data timing over the hub link (radio data response timeout).
-6. Emergency alarm from a real radio: it keeps retrying until an operator acknowledges, then must stop (if not, swap the ID order in `ackEmergencyAlarmLocked`).
+6. Emergency alarm from a real radio: it keeps retrying until an operator acknowledges, then must stop.
 7. IMPRES battery: enable over-the-air battery management in CPS, check registration and percent.
 8. Pull power during a config save; drop Wi-Fi while transmitting; two radios back to back.
 9. Pi 4: measure vocoder throughput under the 64-bit kernel.
@@ -56,12 +56,12 @@ Passed (2026-12-24). The checklist, for repeating it after larger changes:
 
 See docs/research.md for the evidence behind each item.
 
-- Emergency alarm ack layout is derived, not captured (checked with a radio in step 6).
-- Battery level only for Motorola radios with IMPRES batteries (UDP 4012); no other vendor reports it over the air.
+- Battery level only for Motorola radios with IMPRES batteries (UDP 4012). Hytera: no published format found; report types that are not understood are logged with their payload, a log from a Hytera radio with battery reporting would settle it (docs/research.md §3).
 - Motorola proprietary header compression (SAP 9) is not decoded; set radios to "DMR standard" or no compression. Proprietary data headers (DPF 15) in front of a packet are handled.
 - Job tickets: radio tickets are received and logged; the enhanced format, sending tickets and the status workflow wait for a capture from a radio (docs/research.md §6).
 - Not yet tested on air: POCSAG paging (including the per-page frequency switch), timeslot 1 + 2 simplex ("both"), analog FM with a real radio, Enhanced Privacy with key IDs other than 1.
 - Outbound data is unconfirmed rate 1/2 only (accepted by MOTOTRBO).
-- Inhibit/uninhibit and remote monitor are not implemented on purpose.
+- Inhibit/uninhibit (Motorola) follow the documented layout but have not been tried on a radio. Use a spare radio first, with the programming cable at hand.
+- Remote monitor needs the signalling frame, which is not published: capture it from a radio and enter it as `dispatch.remoteMonitorFrame` (docs/research.md §1).
 - DVSI USB hardware vocoder backend not implemented (helper protocol allows adding it).
 - Germany: shared remote dispatch of a personal hotspot by other amateurs is not covered by §13a AFuV (club stations only); see docs/research.md §5.

@@ -340,6 +340,12 @@ func (s *Server) routes() {
 		if err := decode(r, &req); err != nil {
 			return nil, err
 		}
+		switch req.Type {
+		case "inhibit", "uninhibit", "remote_monitor":
+			if model.RoleRank(u.Role) < model.RoleRank("admin") {
+				return nil, httpError{403, "insufficient role"}
+			}
+		}
 		return s.e.SendCommand(req.Type, req.Target, req.Params, u.Username)
 	}))
 	m.HandleFunc("GET /api/talkgroups", s.api("viewer", func(w http.ResponseWriter, r *http.Request, u *model.User) (any, error) {

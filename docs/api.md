@@ -66,7 +66,8 @@ Call = { id:string, channel:string, slot:1|2, src:number, srcCallsign?:string, s
 Subscriber = { id:number, callsign?:string, name?:string, unit?:string, notes?:string,
   vendor?:"motorola"|"hytera"|"generic", online:boolean /* ARS presence */,
   lastSeen?:string, lastChannel?:string,
-  position?:Position, battery?:{percent?:number, voltage?:number, ts:string} }
+  position?:Position, battery?:{percent?:number, voltage?:number, ts:string},
+  inhibited?:boolean /* the radio confirmed being disabled */ }
 
 Position = { id:number, ts:string, lat:number, lon:number, alt?:number, speedKmh?:number,
   heading?:number, accuracyM?:number, source:"lrrp"|"embedded"|"hytera"|"manual" }
@@ -80,7 +81,8 @@ Emergency = { id:string, radio:number, callsign?:string, channel:string,
   started:string, ackedAt?:string, ackedBy?:string, clearedAt?:string, clearedBy?:string,
   position?:Position }
 
-Command = { id:string, type:"radio_check"|"locate"|"locate_periodic"|"locate_stop",
+Command = { id:string, type:"radio_check"|"locate"|"locate_periodic"|"locate_stop"|
+    "battery"|"call_alert"|"inhibit"|"uninhibit"|"remote_monitor",
   target:number, state:"pending"|"sent"|"acked"|"failed"|"timeout",
   result?:any, ts:string, updated:string, dispatcher:string }
 ```
@@ -107,7 +109,8 @@ Command = { id:string, type:"radio_check"|"locate"|"locate_periodic"|"locate_sto
 | POST | `/api/emergencies/{id}/ack` | dispatcher | → `Emergency` |
 | POST | `/api/emergencies/{id}/clear` | dispatcher | → `Emergency` |
 | GET | `/api/commands?limit=` | viewer | `Command[]` |
-| POST | `/api/commands` | dispatcher | `{"type":"locate","target":2620001,"params":{"intervalSec":60}}` → `Command` |
+| POST | `/api/commands` | dispatcher | `{"type":"locate","target":2620001,"params":{"intervalSec":60}}` → `Command`. `inhibit` (disable the radio), `uninhibit` and `remote_monitor` need admin and a single radio as target; `remote_monitor` also needs `dispatch.remoteMonitorFrame` |
+| | config `dispatch.remoteMonitorFrame` | admin | Motorola CSBK that opens a radio's microphone, 10 bytes as hex without CRC, with `TTTTTT` for the target and `SSSSSS` for the sender ID in bytes 4–9; empty = off |
 | GET | `/api/talkgroups` | viewer | `[{id, name, slot?, monitored:boolean}]` |
 | PUT | `/api/talkgroups` | admin | replace list |
 | GET | `/api/peers` | viewer (hub) | `[{id, callsign, address, online, connectedSince, rxFreq, txFreq, slots, software, lastPing}]` |

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"sixtopia.net/mmdvm-dmr/internal/announce"
+	"sixtopia.net/mmdvm-dmr/internal/engine"
 	"sixtopia.net/mmdvm-dmr/internal/model"
 	"sixtopia.net/mmdvm-dmr/internal/pocsag"
 	"sixtopia.net/mmdvm-dmr/internal/sysutil"
@@ -103,6 +104,8 @@ type DispatchCfg struct {
 	BatteryPollMin   int    `json:"batteryPollMin"`
 	DataPreambleMs   int    `json:"dataPreambleMs"`
 	EmergencyAutoAck bool   `json:"emergencyAutoAck"`
+	// RemoteMonitorFrame: see engine.ParseCSBKTemplate.
+	RemoteMonitorFrame string `json:"remoteMonitorFrame"`
 	// BasicPrivacyKey: Motorola Basic Privacy key number (1..255, 0 = off),
 	// as set in the radios. Received BP calls are decrypted; with
 	// BasicPrivacyTX console and announcement voice is sent encrypted.
@@ -277,6 +280,11 @@ func (c *Config) Validate() error {
 		}
 		if a.RadioID == 0 || a.RadioID > 0xFFFFFF || a.Talkgroup > 0xFFFFFF {
 			errs = append(errs, "analog.radioId must be 1..16777215")
+		}
+	}
+	if f := c.Dispatch.RemoteMonitorFrame; f != "" {
+		if _, err := engine.ParseCSBKTemplate(f); err != nil {
+			errs = append(errs, "dispatch.remoteMonitorFrame: "+err.Error())
 		}
 	}
 	if c.Dispatch.BasicPrivacyKey < 0 || c.Dispatch.BasicPrivacyKey > 255 {

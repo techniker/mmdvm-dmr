@@ -95,6 +95,7 @@ type Subscriber struct {
 	LastChannel string     `json:"lastChannel,omitempty"`
 	Position    *Position  `json:"position,omitempty"`
 	Battery     *Battery   `json:"battery,omitempty"`
+	Inhibited   bool       `json:"inhibited,omitempty"` // the radio confirmed being disabled over the air
 }
 
 type Message struct {
@@ -130,7 +131,7 @@ type Emergency struct {
 
 type Command struct {
 	ID         string         `json:"id"`
-	Type       string         `json:"type"` // radio_check|locate|locate_periodic|locate_stop|battery|call_alert
+	Type       string         `json:"type"` // radio_check|locate|locate_periodic|locate_stop|battery|call_alert|inhibit|uninhibit|remote_monitor
 	Target     uint32         `json:"target"`
 	State      string         `json:"state"` // pending|sent|acked|failed|timeout
 	Result     any            `json:"result,omitempty"`
