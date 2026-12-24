@@ -20,7 +20,7 @@ import { WebSocketServer } from 'ws';
 const PORT = Number(process.env.PORT ?? 8787);
 const MODE = process.env.MOCK_MODE === 'hub' ? 'hub' : 'edge';
 const EMERGENCY_SEC = Number(process.env.MOCK_EMERGENCY_SEC ?? 90);
-const VERSION = '0.1.42';
+const VERSION = '0.1.43';
 const DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist');
 
 const now = () => Date.now();
@@ -144,7 +144,7 @@ if (MODE === 'edge') {
       rxFreq: Math.round(mhz * 1e6),
       txFreq: Math.round(mhz * 1e6),
       slots: slots.length,
-      software: 'MMDVM_HS_Hat 1.6.1 / dmr-edge 0.1.42',
+      software: 'MMDVM_HS_Hat 1.6.1 / dmr-edge 0.1.43',
       lastPing: iso(now() - (online ? 2000 : 3 * 3600_000)),
     });
     for (const s of slots) addChannel(`${id}:${s}`, `${cs} TS${s}`, cs, s, online);

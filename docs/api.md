@@ -61,7 +61,8 @@ Call = { id:string, channel:string, slot:1|2, src:number, srcCallsign?:string, s
   start:string, end?:string, durationMs:number, ber?:number, rssi?:number,
   talkerAlias?:string, position?:{lat:number,lon:number,ts:string},
   origin:"rf"|"network"|"dispatcher", dispatcher?:string,
-  tags:string[], notes?:string, hasAudio:boolean }
+  tags:string[], notes?:string, hasAudio:boolean,
+  restricted?:boolean /* remote monitor call: sent to admins only */ }
 
 Subscriber = { id:number, callsign?:string, name?:string, unit?:string, notes?:string,
   vendor?:"motorola"|"hytera"|"generic", online:boolean /* ARS presence */,

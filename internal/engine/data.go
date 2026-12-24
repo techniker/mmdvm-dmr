@@ -537,6 +537,7 @@ func (e *Engine) csbkLocked(c *channel, b Burst) {
 	if !ok {
 		return
 	}
+	e.monitorRequestLocked(cs, b.Origin)
 	switch cs.Opcode {
 	case csbkCallEmergency:
 		src := cs.Src()

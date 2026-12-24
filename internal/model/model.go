@@ -13,6 +13,7 @@ type CallInfo struct {
 	Emergency   bool      `json:"emergency"`
 	Start       time.Time `json:"start"`
 	TalkerAlias string    `json:"talkerAlias,omitempty"`
+	Restricted  bool      `json:"restricted,omitempty"`
 }
 
 type Channel struct {
@@ -73,6 +74,7 @@ type Call struct {
 	Tags        []string   `json:"tags"`
 	Notes       string     `json:"notes,omitempty"`
 	HasAudio    bool       `json:"hasAudio"`
+	Restricted  bool       `json:"restricted,omitempty"` // remote monitor call: administrators only
 	Frames      int        `json:"-"`
 	AudioPath   string     `json:"-"`
 }

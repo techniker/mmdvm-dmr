@@ -169,7 +169,7 @@
                 <td>{c.dstName ?? (c.type === 'group' ? tgName(c.dst) : radioLabel(c.dst))}</td>
                 <td class="muted">{chanName(c.channel)}</td>
                 <td class="num">{fmtDuration(c.durationMs)}</td>
-                <td>{#each c.tags as t (t)}<span class="chip">{t}</span> {/each}</td>
+                <td>{#if c.restricted}<span class="chip" title="Only administrators see this call">remote monitor</span> {/if}{#each c.tags as t (t)}<span class="chip">{t}</span> {/each}</td>
                 <td>{#if c.hasAudio}<Icon name="play" size={18} label="Has audio" />{/if}</td>
               </tr>
             {:else}

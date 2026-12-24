@@ -121,6 +121,7 @@ type Engine struct {
 	dataMem  map[string]*dataMemory // good blocks of confirmed packets awaiting a retry
 	msgs     map[string]*outMessage
 	cmds     map[string]*pendingCmd
+	monitors map[monitorPair]time.Time // radios asked to open their microphone, until when
 	tmsSeq   uint8
 	lrrpSeq  uint32
 	started  time.Time
@@ -258,7 +259,7 @@ func (e *Engine) channelView(c *channel) model.Channel {
 	if c.call != nil {
 		v.Call = &model.CallInfo{CallID: c.call.rec.ID, Src: c.call.rec.Src, SrcCallsign: c.call.rec.SrcCallsign,
 			Dst: c.call.rec.Dst, Type: c.call.rec.Type, Emergency: c.call.rec.Emergency, Start: c.call.rec.Start,
-			TalkerAlias: c.call.rec.TalkerAlias}
+			TalkerAlias: c.call.rec.TalkerAlias, Restricted: c.call.rec.Restricted}
 	}
 	return v
 }

@@ -140,7 +140,7 @@ func (n *Node) snapshot() hwState {
 		case "tx":
 			st.tx = true
 		}
-		if c.Call != nil {
+		if c.Call != nil && !c.Call.Restricted {
 			st.active = true
 			st.src = c.Call.SrcCallsign
 			if st.src == "" {

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -229,11 +230,11 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/public/status", s.api("public", s.publicStatus))
 
 	m.HandleFunc("GET /api/channels", s.api("viewer", func(w http.ResponseWriter, r *http.Request, u *model.User) (any, error) {
-		return s.e.Channels(), nil
+		return visibleChannels(s.e.Channels(), u), nil
 	}))
 	m.HandleFunc("GET /api/calls", s.api("viewer", s.calls))
 	m.HandleFunc("GET /api/calls/{id}", s.api("viewer", func(w http.ResponseWriter, r *http.Request, u *model.User) (any, error) {
-		c, ok := s.st.Call(r.PathValue("id"))
+		c, ok := s.visibleCall(r.PathValue("id"), u)
 		if !ok {
 			return nil, errCode(404, "not found")
 		}
@@ -251,7 +252,16 @@ func (s *Server) routes() {
 		if len(req.IDs) == 0 || len(req.IDs) > 5000 {
 			return nil, errCode(400, "1 to 5000 ids required")
 		}
-		return map[string]any{"deleted": nonNil(s.e.DeleteCalls(req.IDs, u.Username))}, nil
+		ids := req.IDs
+		if !isAdmin(u) {
+			ids = nil
+			for _, id := range req.IDs {
+				if _, ok := s.visibleCall(id, u); ok {
+					ids = append(ids, id)
+				}
+			}
+		}
+		return map[string]any{"deleted": nonNil(s.e.DeleteCalls(ids, u.Username))}, nil
 	}))
 	m.HandleFunc("GET /api/subscribers", s.api("viewer", func(w http.ResponseWriter, r *http.Request, u *model.User) (any, error) {
 		return s.st.Subscribers()
@@ -329,7 +339,11 @@ func (s *Server) routes() {
 		return s.e.ClearEmergency(r.PathValue("id"), u.Username)
 	}))
 	m.HandleFunc("GET /api/commands", s.api("viewer", func(w http.ResponseWriter, r *http.Request, u *model.User) (any, error) {
-		return s.st.Commands(qInt(r, "limit"))
+		l, err := s.st.Commands(qInt(r, "limit"))
+		if err != nil || isAdmin(u) {
+			return l, err
+		}
+		return slices.DeleteFunc(l, func(c model.Command) bool { return c.Type == "remote_monitor" }), nil
 	}))
 	m.HandleFunc("POST /api/commands", s.api("dispatcher", func(w http.ResponseWriter, r *http.Request, u *model.User) (any, error) {
 		var req struct {
@@ -675,19 +689,19 @@ func (s *Server) publicStatus(w http.ResponseWriter, r *http.Request, _ *model.U
 	return map[string]any{
 		"name": s.node.Name(), "mode": s.node.Mode(),
 		"uptimeSec": int(time.Since(s.e.Started()).Seconds()),
-		"channels":  s.e.Channels(), "lastHeard": lh,
+		"channels":  visibleChannels(s.e.Channels(), nil), "lastHeard": lh,
 		"stats": map[string]int{"callsToday": s.st.CallsSince(day), "activeRadios": active, "peersOnline": peersOnline},
 	}, nil
 }
 
-func (s *Server) calls(w http.ResponseWriter, r *http.Request, _ *model.User) (any, error) {
+func (s *Server) calls(w http.ResponseWriter, r *http.Request, u *model.User) (any, error) {
 	return s.st.Calls(store.CallQuery{Limit: qInt(r, "limit"), Before: r.URL.Query().Get("before"),
-		Src: qU32(r, "src"), Dst: qU32(r, "dst"), Tag: r.URL.Query().Get("tag"), Text: r.URL.Query().Get("q")})
+		Src: qU32(r, "src"), Dst: qU32(r, "dst"), Tag: r.URL.Query().Get("tag"), Text: r.URL.Query().Get("q"), HideRestricted: !isAdmin(u)})
 }
 
 func (s *Server) updateCall(w http.ResponseWriter, r *http.Request, u *model.User) (any, error) {
 	id := r.PathValue("id")
-	c, ok := s.st.Call(id)
+	c, ok := s.visibleCall(id, u)
 	if !ok {
 		return nil, errCode(404, "not found")
 	}
@@ -792,7 +806,7 @@ func (s *Server) audioWAV(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 401, map[string]string{"error": "login required"})
 		return
 	}
-	c, ok := s.st.Call(r.PathValue("id"))
+	c, ok := s.visibleCall(r.PathValue("id"), u)
 	if !ok || !c.HasAudio {
 		writeJSON(w, 404, map[string]string{"error": "no recording"})
 		return
@@ -804,6 +818,9 @@ func (s *Server) audioWAV(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "audio/wav")
 	w.Header().Set("Cache-Control", "private, max-age=86400")
+	if c.Restricted {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	http.ServeFile(w, r, path)
 }
 

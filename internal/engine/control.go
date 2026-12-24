@@ -142,3 +142,64 @@ func (e *Engine) logCSBK(cs dmr.CSBK, origin string) {
 	}
 	e.log.Info("unknown signalling", args...)
 }
+
+// monitorWindow is how long after a remote monitor request a private call of
+// the radio to the requester counts as the answer; monitorResume is how long
+// after such a call the next one is its continuation (a dropout).
+const (
+	monitorWindow = time.Minute
+	monitorResume = 10 * time.Second
+)
+
+// monitorPair is a radio asked to open its microphone and who asked. Requests
+// of others must not displace ours, so each pair has its own deadline.
+type monitorPair struct{ radio, requester uint32 }
+
+func (e *Engine) expectMonitorLocked(radio, requester uint32, until time.Time) {
+	if e.monitors == nil {
+		e.monitors = map[monitorPair]time.Time{}
+	}
+	now := time.Now()
+	for p, t := range e.monitors {
+		if now.After(t) {
+			delete(e.monitors, p)
+		}
+	}
+	if p := (monitorPair{radio, requester}); until.After(e.monitors[p]) {
+		e.monitors[p] = until
+	}
+}
+
+// monitorRequestLocked notices requests of others: of a radio, or of the hub
+// or hotspot at the other end of the link, whose answer passes here too.
+func (e *Engine) monitorRequestLocked(cs dmr.CSBK, origin string) {
+	if e.cfg.RemoteMonitorFrame == "" {
+		return
+	}
+	t, err := ParseCSBKTemplate(e.cfg.RemoteMonitorFrame)
+	if err != nil {
+		return
+	}
+	want := dmr.ParseCSBK(t.frame)
+	if cs.Opcode != want.Opcode || cs.FID != want.FID || cs.Data[0] != want.Data[0] || cs.Data[1] != want.Data[1] {
+		return
+	}
+	target, sender := cs.Dst(), cs.Src()
+	if t.target == 7 {
+		target, sender = sender, target
+	}
+	if origin == "rf" && sender == e.cfg.DispatcherID {
+		return // not us: somebody uses our ID, which must not hide calls to us
+	}
+	e.log.Info("remote monitor request heard", "target", target, "sender", sender, "origin", origin)
+	e.expectMonitorLocked(target, sender, time.Now().Add(monitorWindow))
+}
+
+// restrictLocked marks a call that answers a remote monitor request, so that
+// only administrators learn of it. An emergency is for everyone.
+func (e *Engine) restrictLocked(ac *activeCall) {
+	until := e.monitors[monitorPair{ac.rec.Src, ac.rec.Dst}]
+	ac.rec.Restricted = ac.rec.Type == "private" && ac.rec.Origin != "dispatcher" && !ac.rec.Emergency &&
+		(ac.rec.Restricted || ac.last.Before(until))
+	ac.restricted.Store(ac.rec.Restricted)
+}

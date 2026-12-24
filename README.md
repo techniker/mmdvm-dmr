@@ -16,7 +16,7 @@ Both share one Go engine and one web UI.
 
 ![Dispatcher console with two active channels, caller details, messages and push-to-talk](docs/screenshots/console.png)
 
-**Status:** version 0.1.42, running on a Raspberry Pi 4 and a Zero 2 W with an
+**Status:** version 0.1.43, running on a Raspberry Pi 4 and a Zero 2 W with an
 MMDVM_HS hat; hardware validation with MOTOTRBO radios is done. [PLAN.md](PLAN.md) lists what is verified and the known gaps.
 
 **Contents:** [Screenshots](#screenshots) · [Try it without hardware](#try-it-without-hardware) ·
@@ -118,7 +118,11 @@ Remote monitor opens a radio's microphone; the radio then calls the dispatcher.
 Motorola has not published the frame, so it has to be captured once: send a
 remote monitor request from a radio that has the function, find `unknown
 signalling` in the log and enter the frame under Settings, Dispatch, with
-`TTTTTT` for the target ID and `SSSSSS` for the sender ID. Listening in without
+`TTTTTT` for the target ID and `SSSSSS` for the sender ID. The call that answers
+is shown, played and recorded for administrators only; others see a busy channel.
+With an uplink, enter the frame on the hotspot and on the hub, otherwise the
+other side treats the answer as a normal private call. Emergency calls are never
+hidden. Listening in without
 consent is a criminal offence in many countries (Germany: §201 StGB).
 
 ## Boards

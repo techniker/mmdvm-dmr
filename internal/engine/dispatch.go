@@ -290,6 +290,7 @@ func (e *Engine) SendCommand(typ string, target uint32, params map[string]any, u
 			return model.Command{}, fmt.Errorf("remote monitor frame: %w", err)
 		}
 		// The radio answers by calling the dispatcher privately.
+		e.expectMonitorLocked(target, e.cfg.DispatcherID, pc.sentAt.Add(monitorWindow))
 		e.sendCSBKLocked(c, t.build(target, e.cfg.DispatcherID), target, e.cfg.DataPreambles)
 		pc.timeout = 15 * time.Second
 	case "battery":
@@ -359,6 +360,9 @@ func (e *Engine) tickCommandsLocked(now time.Time) {
 		// Still waiting for a free channel: the radio cannot answer yet.
 		if c, ok := e.chans[pc.cmd.Channel]; ok && len(c.pending) > 0 {
 			pc.sentAt = now
+			if pc.cmd.Type == "remote_monitor" {
+				e.expectMonitorLocked(pc.cmd.Target, e.cfg.DispatcherID, now.Add(monitorWindow))
+			}
 			continue
 		}
 		if now.Sub(pc.sentAt) > pc.timeout {

@@ -58,7 +58,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 401, map[string]string{"error": "login required"})
 		return
 	}
-	isAdmin := u != nil && u.Role == "admin"
+	admin := isAdmin(u)
 	c, err := s.accept(w, r)
 	if err != nil {
 		return
@@ -76,7 +76,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		return c.Write(wctx, websocket.MessageText, b)
 	}
-	if err := write(model.Event{Type: "hello", Data: map[string]any{"channels": s.e.Channels()}}); err != nil {
+	if err := write(model.Event{Type: "hello", Data: map[string]any{"channels": visibleChannels(s.e.Channels(), u)}}); err != nil {
 		return
 	}
 	sys := time.NewTicker(10 * time.Second)
@@ -86,7 +86,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		case <-ctx.Done():
 			return
 		case <-sys.C:
-			if isAdmin {
+			if admin {
 				if write(model.Event{Type: "system", Data: s.node.System()}) != nil {
 					return
 				}
@@ -96,6 +96,11 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		case ev, ok := <-sub:
 			if !ok {
 				return
+			}
+			if !admin {
+				if ev, ok = visibleEvent(ev); !ok {
+					continue
+				}
 			}
 			if public && !publicEvents[ev.Type] {
 				continue
@@ -171,6 +176,9 @@ func (s *Server) audioWS(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			case f := <-l.C:
+				if f.Flags&engine.FrameRestricted != 0 && !isAdmin(u) {
+					continue
+				}
 				binary.LittleEndian.PutUint16(buf[0:], uint16(f.Idx))
 				flags := f.Flags
 				if f.From(mine.Load()) {

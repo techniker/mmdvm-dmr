@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS subscribers (id INTEGER PRIMARY KEY, callsign TEXT, n
 CREATE TABLE IF NOT EXISTS calls (id TEXT PRIMARY KEY, channel TEXT, slot INTEGER, src INTEGER, dst INTEGER,
   type TEXT, emergency INTEGER, start INTEGER, end INTEGER, duration_ms INTEGER, ber REAL, rssi REAL,
   talker_alias TEXT, pos_json TEXT, origin TEXT, dispatcher TEXT, tags TEXT DEFAULT '[]', notes TEXT,
-  frames INTEGER DEFAULT 0, audio_path TEXT);
+  frames INTEGER DEFAULT 0, audio_path TEXT, restricted INTEGER DEFAULT 0);
 CREATE INDEX IF NOT EXISTS calls_start ON calls(start);
 CREATE INDEX IF NOT EXISTS calls_src ON calls(src);
 CREATE INDEX IF NOT EXISTS calls_dst ON calls(dst);
@@ -79,6 +79,9 @@ func Open(dir string) (*Store, error) {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
 	if err := addColumn(db, "subscribers", "inhibited", "INTEGER DEFAULT 0"); err != nil {
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	if err := addColumn(db, "calls", "restricted", "INTEGER DEFAULT 0"); err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
 	s := &Store{db: db, dir: dir, recDir: filepath.Join(dir, "recordings")}
@@ -579,13 +582,13 @@ func (s *Store) SaveCall(c *model.Call) error {
 	if c.End != nil {
 		end = ms(*c.End)
 	}
-	_, err := s.db.Exec(`INSERT INTO calls(id,channel,slot,src,dst,type,emergency,start,end,duration_ms,ber,rssi,talker_alias,pos_json,origin,dispatcher,tags,notes,frames,audio_path)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err := s.db.Exec(`INSERT INTO calls(id,channel,slot,src,dst,type,emergency,start,end,duration_ms,ber,rssi,talker_alias,pos_json,origin,dispatcher,tags,notes,frames,audio_path,restricted)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET end=excluded.end, duration_ms=excluded.duration_ms, ber=excluded.ber, rssi=excluded.rssi,
 		talker_alias=excluded.talker_alias, pos_json=excluded.pos_json, emergency=excluded.emergency, frames=excluded.frames,
-		src=excluded.src, dst=excluded.dst, type=excluded.type, audio_path=excluded.audio_path`,
+		src=excluded.src, dst=excluded.dst, type=excluded.type, audio_path=excluded.audio_path, restricted=excluded.restricted`,
 		c.ID, c.Channel, c.Slot, c.Src, c.Dst, c.Type, c.Emergency, ms(c.Start), end, c.DurationMs, c.BER, c.RSSI,
-		c.TalkerAlias, nullStr(pos), c.Origin, c.Dispatcher, string(tags), c.Notes, c.Frames, c.AudioPath)
+		c.TalkerAlias, nullStr(pos), c.Origin, c.Dispatcher, string(tags), c.Notes, c.Frames, c.AudioPath, c.Restricted)
 	return err
 }
 
@@ -596,7 +599,7 @@ func nullStr(b []byte) any {
 	return string(b)
 }
 
-const callCols = `id,channel,slot,src,dst,type,emergency,start,end,duration_ms,ber,rssi,talker_alias,pos_json,origin,dispatcher,tags,notes,frames,audio_path`
+const callCols = `id,channel,slot,src,dst,type,emergency,start,end,duration_ms,ber,rssi,talker_alias,pos_json,origin,dispatcher,tags,notes,frames,audio_path,COALESCE(restricted,0)`
 
 func scanCall(sc interface{ Scan(...any) error }) (model.Call, error) {
 	var c model.Call
@@ -606,7 +609,7 @@ func scanCall(sc interface{ Scan(...any) error }) (model.Call, error) {
 	var ta, pos, origin, disp, tags, notes, audio sql.NullString
 	var emerg int
 	if err := sc.Scan(&c.ID, &c.Channel, &c.Slot, &c.Src, &c.Dst, &c.Type, &emerg, &start, &end, &c.DurationMs, &ber, &rssi,
-		&ta, &pos, &origin, &disp, &tags, &notes, &c.Frames, &audio); err != nil {
+		&ta, &pos, &origin, &disp, &tags, &notes, &c.Frames, &audio, &c.Restricted); err != nil {
 		return c, err
 	}
 	c.Emergency = emerg != 0
@@ -642,6 +645,8 @@ type CallQuery struct {
 	Tag    string
 	Text   string
 	Since  time.Time
+	// HideRestricted leaves out calls only administrators may know of.
+	HideRestricted bool
 }
 
 func (s *Store) Calls(q CallQuery) ([]model.Call, error) {
@@ -667,6 +672,9 @@ func (s *Store) Calls(q CallQuery) ([]model.Call, error) {
 		where = append(where, "(notes LIKE ? OR talker_alias LIKE ? OR tags LIKE ? OR CAST(src AS TEXT) LIKE ? OR CAST(dst AS TEXT) LIKE ?)")
 		t := "%" + q.Text + "%"
 		args = append(args, t, t, t, t, t)
+	}
+	if q.HideRestricted {
+		where = append(where, "COALESCE(restricted,0)=0")
 	}
 	if !q.Since.IsZero() {
 		where = append(where, "start >= ?")
@@ -712,10 +720,10 @@ func (s *Store) UpdateCallMeta(id string, tags []string, notes string) error {
 	return nil
 }
 
-// CallsSince counts calls since t.
+// CallsSince counts calls since t, without restricted ones.
 func (s *Store) CallsSince(t time.Time) int {
 	var n int
-	_ = s.db.QueryRow(`SELECT COUNT(*) FROM calls WHERE start >= ?`, ms(t)).Scan(&n)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM calls WHERE start >= ? AND COALESCE(restricted,0)=0`, ms(t)).Scan(&n)
 	return n
 }
 

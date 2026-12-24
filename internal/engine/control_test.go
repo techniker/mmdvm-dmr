@@ -26,11 +26,16 @@ func ctlRig(t *testing.T, frame string) *rig {
 
 func (r *rig) hear(t *testing.T, frame string) {
 	t.Helper()
+	r.hearFrom(t, "rf", frame)
+}
+
+func (r *rig) hearFrom(t *testing.T, origin, frame string) {
+	t.Helper()
 	raw, err := hex.DecodeString(frame)
 	if err != nil || len(raw) != 10 {
 		t.Fatalf("bad frame %q", frame)
 	}
-	b := Burst{Channel: "rf:2", DT: dmr.DTCSBK, Origin: "rf", At: time.Now()}
+	b := Burst{Channel: "rf:2", DT: dmr.DTCSBK, Origin: origin, At: time.Now()}
 	dmr.EncodeCSBK(dmr.ParseCSBK([10]byte(raw)), b.Data[:])
 	r.e.Observe(b)
 }
@@ -225,5 +230,91 @@ func TestUnknownSignallingIsLoggedWhole(t *testing.T) {
 	e.logCSBK(dmr.ParseCSBK([10]byte{0x9D, 0x10, 0, 0x12, 0x31, 0x46, 0x5F, 0x31, 0x48, 0x92}), "rf")
 	if s := buf.String(); !strings.Contains(s, "9D10001231465F314892") || !strings.Contains(s, "3229279") {
 		t.Fatalf("log %q", s)
+	}
+}
+
+func (r *rig) ring(src, dst uint32, private, emergency bool, at time.Time) *activeCall {
+	c := r.e.chans["rf:2"]
+	r.e.startCallLocked(c, Burst{Channel: "rf:2", Origin: "rf", StreamID: src, At: at}, src, dst, private, emergency)
+	return c.call
+}
+
+func TestMonitorAnswerIsRestricted(t *testing.T) {
+	const frame = "9D100012TTTTTTSSSSSS"
+	now := time.Now()
+	for _, tc := range []struct {
+		name          string
+		src, dst      uint32
+		private, emer bool
+		at            time.Time
+		want          bool
+	}{
+		{"answer", ctlRadio, ctlDispatcher, true, false, now, true},
+		{"other radio", ctlRadio + 1, ctlDispatcher, true, false, now, false},
+		{"group call", ctlRadio, ctlDispatcher, false, false, now, false},
+		{"to another radio", ctlRadio, 5, true, false, now, false},
+		{"emergency", ctlRadio, ctlDispatcher, true, true, now, false},
+		{"much later", ctlRadio, ctlDispatcher, true, false, now.Add(5 * time.Minute), false},
+	} {
+		for _, via := range []string{"sent", "heard"} {
+			r := ctlRig(t, frame)
+			if via == "sent" {
+				if _, err := r.e.SendCommand("remote_monitor", ctlRadio, nil, "op"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				r.hearFrom(t, "network", "9d10001231465f314892") // the hub's dispatcher has our ID
+			}
+			r.e.mu.Lock()
+			ac := r.ring(tc.src, tc.dst, tc.private, tc.emer, tc.at)
+			id, got := ac.rec.ID, ac.rec.Restricted && ac.restricted.Load()
+			r.e.endCallLocked(r.e.chans["rf:2"], tc.at)
+			r.e.mu.Unlock()
+			saved, _ := r.st.Call(id)
+			if got != tc.want || saved.Restricted != tc.want || (len(r.e.LastHeard(9)) == 0) != tc.want {
+				t.Errorf("%s, request %s: restricted %v, saved %v", tc.name, via, got, saved.Restricted)
+			}
+		}
+	}
+}
+
+func TestRestrictedCallContinuesAndEmergencyLiftsIt(t *testing.T) {
+	r := ctlRig(t, "9D100012TTTTTTSSSSSS")
+	r.hearFrom(t, "network", "9d10001231465f314892")
+	r.e.mu.Lock()
+	defer r.e.mu.Unlock()
+	c, now := r.e.chans["rf:2"], time.Now()
+	r.ring(ctlRadio, ctlDispatcher, true, false, now.Add(50*time.Second))
+	r.e.endCallLocked(c, now.Add(100*time.Second))
+	ac := r.ring(ctlRadio, ctlDispatcher, true, false, now.Add(103*time.Second)) // after a dropout
+	if !ac.rec.Restricted {
+		t.Fatal("continued call not restricted")
+	}
+	ac.rec.Emergency = true
+	r.e.restrictLocked(ac)
+	if ac.rec.Restricted || ac.restricted.Load() {
+		t.Fatal("emergency hidden")
+	}
+}
+
+func TestMonitorRequestsOfOthers(t *testing.T) {
+	r := ctlRig(t, "9D100012TTTTTTSSSSSS")
+	restricted := func(dst uint32) bool {
+		r.e.mu.Lock()
+		defer r.e.mu.Unlock()
+		ac := r.ring(ctlRadio, dst, true, false, time.Now())
+		defer r.e.endCallLocked(r.e.chans["rf:2"], time.Now())
+		return ac.rec.Restricted
+	}
+	r.hear(t, "9d10001231465f314892") // our ID, but from a radio
+	if restricted(ctlDispatcher) {
+		t.Fatal("a request with a borrowed ID hides calls")
+	}
+	if _, err := r.e.SendCommand("remote_monitor", ctlRadio, nil, "op"); err != nil {
+		t.Fatal(err)
+	}
+	r.hear(t, "9d10001231465f000007") // another supervisor asks as well
+	if !restricted(ctlDispatcher) || !restricted(7) {
+		t.Fatal("a second request displaced the first")
 	}
 }

@@ -130,6 +130,11 @@ func (e *Engine) voiceStartLocked(c *channel, b Burst, lc *dmr.LC) {
 		if c.call.streamID == b.StreamID && c.call.rec.Src == src {
 			if emergency && !c.call.rec.Emergency {
 				c.call.rec.Emergency = true
+				if c.call.rec.Restricted {
+					e.restrictLocked(c.call)
+					e.emitLocked("call_update", *c.call.rec)
+					e.emitLocked("channel", e.channelView(c))
+				}
 				e.raiseEmergencyLocked(src, c.spec.ID, "call")
 			}
 			return
@@ -162,6 +167,7 @@ func (e *Engine) startCallLocked(c *channel, b Burst, src, dst uint32, private, 
 	if b.Origin == "dispatcher" && c.txActive != nil && c.txActive.stream == b.StreamID {
 		ac.tx = c.txActive
 	}
+	e.restrictLocked(ac)
 	ac.rec.AudioPath, ac.writer = e.openRecording(rec)
 	if e.audio.listening(c.idx) {
 		ac.startDecoder(e, c.idx)
@@ -278,6 +284,7 @@ func (e *Engine) embeddedLCLocked(c *channel, raw [9]byte) {
 			e.raiseEmergencyLocked(ac.rec.Src, c.spec.ID, "call")
 		}
 		if changed {
+			e.restrictLocked(ac)
 			e.emitLocked("call_update", *ac.rec)
 			e.emitLocked("channel", e.channelView(c))
 		}
@@ -302,6 +309,9 @@ func (e *Engine) endCallLocked(c *channel, at time.Time) {
 		return
 	}
 	c.call = nil
+	if ac.rec.Restricted { // it may go on after a dropout
+		e.expectMonitorLocked(ac.rec.Src, ac.rec.Dst, at.Add(monitorResume))
+	}
 	ac.stopDecoder()
 	ac.closeWriter()
 	end := at.UTC()
@@ -337,6 +347,6 @@ func (e *Engine) endCallLocked(c *channel, at time.Time) {
 
 // LastHeard returns recent calls for the public dashboard.
 func (e *Engine) LastHeard(n int) []model.Call {
-	list, _ := e.st.Calls(store.CallQuery{Limit: n})
+	list, _ := e.st.Calls(store.CallQuery{Limit: n, HideRestricted: true})
 	return list
 }

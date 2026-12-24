@@ -78,6 +78,8 @@ export interface Call {
   tags: string[];
   notes?: string;
   hasAudio: boolean;
+  /** Remote monitor call; only administrators receive it. */
+  restricted?: boolean;
 }
 
 export interface LastHeard {

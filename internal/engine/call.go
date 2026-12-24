@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"sixtopia.net/mmdvm-dmr/internal/audio"
@@ -44,6 +45,8 @@ type activeCall struct {
 	bp      uint8
 	ep      *epRx // Enhanced Privacy (ARC4) state, nil = none
 	muted   bool
+	// restricted mirrors rec.Restricted for the decoder goroutine.
+	restricted atomic.Bool
 
 	file   *os.File
 	writer *bufio.Writer
@@ -139,7 +142,11 @@ func (ac *activeCall) startDecoder(e *Engine, idx int) {
 					e.log.Warn("vocoder decode", "err", err)
 					return
 				}
-				e.audio.publish(idx, flags, tx, pcm)
+				fl := flags
+				if ac.restricted.Load() {
+					fl |= FrameRestricted
+				}
+				e.audio.publish(idx, fl, tx, pcm)
 			}
 		}
 	}()
@@ -254,6 +261,7 @@ const (
 	FrameDispatcher   uint16 = 1 << 1 // transmitted from this system (PTT or announcement)
 	FrameAnnouncement uint16 = 1 << 2 // scheduled or manual announcement
 	FrameOwn          uint16 = 1 << 3 // the receiving console's own PTT (set per connection)
+	FrameRestricted   uint16 = 1 << 4 // remote monitor call: for administrators only
 )
 
 // From reports whether the frame is audio of the given PTT transmission.
