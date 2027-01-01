@@ -285,7 +285,8 @@ The server sends JSON messages of the form `{"type":..., "data":...}`:
 When something is deleted, the IDs are sent as `calls_deleted`, `recordings_deleted`,
 `messages_deleted` or `subscribers_deleted`.
 
-Anonymous public dashboard clients receive only `channel`, `call_start`, `call_end`.
+Anonymous public dashboard clients receive only `channel`, `call_start`, `call_end`,
+without user names, radio user names, talker aliases, notes, tags or positions.
 On connect the server sends `{"type":"hello","data":{"channels":[...]}}`.
 
 ## Audio: WebSocket `/api/audio`

@@ -63,17 +63,20 @@ func TestClientKey(t *testing.T) {
 
 // Anonymous visitors get no user names, announcement texts or real names.
 func TestPublicViewHidesNames(t *testing.T) {
-	ch := model.Channel{ID: "edge:2", Owner: "anna: TTS some text"}
-	if c := visibleChannels([]model.Channel{ch}, nil)[0]; c.Owner != "" {
-		t.Error("owner in the channel list")
+	ch := model.Channel{ID: "edge:2", Owner: "anna: TTS some text", Call: &model.CallInfo{Src: 1, TalkerAlias: "Anna"}}
+	if c := visibleChannels([]model.Channel{ch}, nil)[0]; c.Owner != "" || c.Call.TalkerAlias != "" {
+		t.Error("name in the channel list")
 	}
 	if c := visibleChannels([]model.Channel{ch}, &model.User{Role: "viewer"})[0]; c.Owner == "" {
 		t.Error("owner hidden from signed-in users")
 	}
-	if c := redact(model.Event{Type: "channel", Data: ch}).Data.(model.Channel); c.Owner != "" {
-		t.Error("owner in the channel event")
+	if c := redact(model.Event{Type: "channel", Data: ch}).Data.(model.Channel); c.Owner != "" || c.Call.TalkerAlias != "" || c.Call.Src != 1 {
+		t.Error("name in the channel event, or call lost")
 	}
-	if c := redact(model.Event{Type: "call_start", Data: model.Call{SrcName: "Anna"}}).Data.(model.Call); c.SrcName != "" {
+	if ch.Call.TalkerAlias == "" {
+		t.Error("shared call changed")
+	}
+	if c := redact(model.Event{Type: "call_start", Data: model.Call{SrcName: "Anna", TalkerAlias: "Anna"}}).Data.(model.Call); c.SrcName != "" || c.TalkerAlias != "" {
 		t.Error("name in the call event")
 	}
 }

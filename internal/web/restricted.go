@@ -25,12 +25,25 @@ func hideCall(c model.Channel) model.Channel {
 	return c
 }
 
+// publicChannel removes what anonymous visitors should not see: the owner (a
+// user name or the text of an announcement) and the talker alias, which often
+// holds the name of the operator. The call is copied, others still use it.
+func publicChannel(c model.Channel) model.Channel {
+	c.Owner = ""
+	if c.Call != nil {
+		call := *c.Call
+		call.TalkerAlias = ""
+		c.Call = &call
+	}
+	return c
+}
+
 func visibleChannels(l []model.Channel, u *model.User) []model.Channel {
 	if !isAdmin(u) {
 		for i := range l {
 			l[i] = hideCall(l[i])
 			if u == nil {
-				l[i].Owner = ""
+				l[i] = publicChannel(l[i])
 			}
 		}
 	}

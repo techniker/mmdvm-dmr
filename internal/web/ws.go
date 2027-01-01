@@ -120,10 +120,10 @@ func redact(ev model.Event) model.Event {
 	switch d := ev.Data.(type) {
 	case model.Call:
 		d.Notes, d.Tags, d.Position, d.Dispatcher, d.SrcName = "", nil, nil, "", ""
+		d.TalkerAlias = ""
 		ev.Data = d
 	case model.Channel:
-		d.Owner = "" // a user name, or the text of an announcement
-		ev.Data = d
+		ev.Data = publicChannel(d)
 	}
 	return ev
 }
