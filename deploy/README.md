@@ -100,3 +100,20 @@ docker compose start hub
 ```
 
 The backup contains passwords for hotspots and MQTT, so keep it somewhere safe.
+
+## Forgotten password
+
+Another admin can set a new one under Users. If there is none, remove all accounts. Calls,
+settings and hotspots stay:
+
+```sh
+cd deploy
+docker compose stop hub
+docker run --rm -v dmr-hub_hub-data:/data debian:trixie-slim sh -c \
+  'apt-get update -qq && apt-get install -yqq sqlite3 &&
+   sqlite3 /data/dispatch.db "DELETE FROM sessions; DELETE FROM users;"'
+docker compose start hub
+docker compose logs hub | grep "setup code"
+```
+
+Then create the admin account again with the last setup code shown.

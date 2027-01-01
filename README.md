@@ -53,7 +53,8 @@ go run ./cmd/dmr-hub -data /tmp/hub -http 127.0.0.1:8080
 ```
 
 Open http://127.0.0.1:8080 and create the admin account with the setup code from the
-first terminal. Then set a Homebrew password and a dispatcher ID in Settings. Then start the hotspot in a second terminal:
+first terminal. Set a Homebrew password and a dispatcher ID in Settings. Then start the
+hotspot in a second terminal:
 
 ```sh
 go run ./cmd/dmr-fakespot -hub 127.0.0.1:62031 -password <password> -dispatcher <id>
@@ -199,6 +200,9 @@ make test        # go vet and unit tests
    your radios as ARS and TMS server. Radios can then register, exchange texts and
    answer position requests.
 
+6. **Add talkgroups** in Settings under Talkgroups, so that they can be picked in the
+   console. The [user guide](docs/user-guide.md) shows how to go on from here.
+
 The login at the Pi itself, with keyboard and screen, is separate. It is also
 `admin` / `admin` and also has to be changed. SSH is off; to turn it on, put an
 empty file named `ssh` on the boot partition.
@@ -261,13 +265,22 @@ Stop the service before using `mmdvm-probe`: `sudo systemctl stop dmr-edge`.
 
 ## Documentation
 
+Using it:
+
+- [User guide](docs/user-guide.md): the console, page by page
+- [Settings](docs/settings.md): every option and its default
+- [Maintaining a hotspot](docs/maintenance.md): update, backup, forgotten password
+- [Running a hub](deploy/README.md)
+- [Changelog](CHANGELOG.md)
+
+Technical:
+
 - [Architecture](docs/architecture.md): how it works, what is tested, known gaps
 - [Development](docs/development.md): where things are in the code, tests
 - [HTTP and WebSocket API](docs/api.md)
 - [MQTT](docs/mqtt.md)
 - [Protocol notes](docs/research.md): what is known about Motorola and Hytera
   signalling, with sources
-- [Running a hub](deploy/README.md)
 
 ## Before you transmit
 

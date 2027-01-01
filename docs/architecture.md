@@ -58,8 +58,8 @@ strangers cannot fill a list with requests. The first account of a hub needs a c
 its log, which only its operator can read.
 
 **Routing on the hub.** Group calls go to all other hotspots, unless bridging is switched
-off. Private calls go to the
-hotspot that last heard the radio. The channel "All hotspots" transmits everywhere.
+off. Private calls go to the hotspot that last heard the radio. The channel "All
+hotspots" transmits everywhere.
 
 ## What has been tested
 

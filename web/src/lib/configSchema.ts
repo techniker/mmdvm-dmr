@@ -162,7 +162,7 @@ const edge: Section[] = [
         min: 0,
         max: 255,
         restart: true,
-        hint: 'Motorola Basic Privacy key number (1–255) as programmed in the radios; 0 = off. Calls sent with Basic Privacy are decrypted. Enhanced Privacy and AES are recognised and tagged, not decrypted.',
+        hint: 'Motorola Basic Privacy key number (1–255) as programmed in the radios; 0 = off. Calls sent with Basic Privacy are decrypted. Enhanced Privacy keys are entered below. AES is recognised and tagged, not decrypted.',
       },
       { key: 'basicPrivacyTx', label: 'Send with Basic Privacy', type: 'bool', restart: true, hint: 'Encrypt console and announcement voice with the key above. Radios without that key hear nothing.' },
     ],
