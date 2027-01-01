@@ -872,6 +872,16 @@ route('GET', '/api/calls/([^/]+)/audio\\.wav', 'viewer', (req, res, { m }) => {
   res.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': body.length, 'Cache-Control': 'private, max-age=3600' });
   res.end(body);
 });
+route('GET', '/api/calls/count', 'admin', (req, res) => send(res, 200, { calls: calls.length, recordings: calls.filter((c) => c.hasAudio).length }));
+route('POST', '/api/calls/delete-all', 'admin', async (req, res) => {
+  const b = await readBody(req);
+  if (b?.confirm !== 'DELETE' || typeof b.keepCalls !== 'boolean') return err(res, 400, 'confirm must be "DELETE" and keepCalls must be set');
+  const gone = calls.filter((c) => c.end && (!b.keepCalls || c.hasAudio)).map((c) => c.id);
+  if (b.keepCalls) calls.forEach((c) => { if (c.end) c.hasAudio = false; });
+  else calls.splice(0, calls.length, ...calls.filter((c) => !c.end));
+  emit(b.keepCalls ? 'recordings_deleted' : 'calls_deleted', gone);
+  send(res, 200, { deleted: gone.length });
+});
 route('GET', '/api/calls/([^/]+)', 'viewer', (req, res, { m }) => {
   const c = calls.find((x) => x.id === m[1]);
   c ? send(res, 200, c) : err(res, 404, 'no such call');

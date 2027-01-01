@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"log/slog"
+	"math"
 	"strings"
 	"time"
 
@@ -519,6 +520,9 @@ func (e *Engine) lrrpLocked(src uint32, r dmrdata.LRRPReport) {
 }
 
 func (e *Engine) positionLocked(p model.Position) {
+	if !(math.Abs(p.Lat) <= 90 && math.Abs(p.Lon) <= 180) { // also NaN
+		return
+	}
 	e.st.AddPosition(p)
 	e.emitLocked("position", p)
 	if em, ok := e.emerg[p.ID]; ok && em.State != "cleared" {

@@ -12,6 +12,9 @@ import (
 // Rate is the vocoder sample rate.
 const Rate = 8000
 
+// MaxSeconds is the longest audio Decode accepts.
+const MaxSeconds = 600
+
 // ParseWAV decodes a RIFF/WAVE file (PCM 8/16/24/32-bit or IEEE float 32,
 // any channel count) into mono float samples and returns the sample rate.
 func ParseWAV(b []byte) ([]float64, int, error) {
@@ -23,11 +26,8 @@ func ParseWAV(b []byte) ([]float64, int, error) {
 	var data []byte
 	for p := 12; p+8 <= len(b); {
 		id := string(b[p : p+4])
-		size := int(binary.LittleEndian.Uint32(b[p+4:]))
 		body := b[p+8:]
-		if size > len(body) {
-			size = len(body)
-		}
+		size := int(min(uint64(binary.LittleEndian.Uint32(b[p+4:])), uint64(len(body))))
 		switch id {
 		case "fmt ":
 			if size < 16 {
@@ -154,6 +154,12 @@ func Decode(b []byte) ([]int16, error) {
 	s, rate, err := ParseWAV(b)
 	if err != nil {
 		return nil, err
+	}
+	if rate < 4000 || rate > 192000 {
+		return nil, fmt.Errorf("unsupported sample rate %d Hz", rate)
+	}
+	if len(s)/rate > MaxSeconds {
+		return nil, fmt.Errorf("audio longer than %d minutes", MaxSeconds/60)
 	}
 	return ToPCM16(Resample(s, rate, Rate), 0.7), nil
 }

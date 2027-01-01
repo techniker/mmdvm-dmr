@@ -78,7 +78,9 @@
         fillOpacity: p.alpha,
         opacity: Math.max(p.alpha, 0.4),
       });
-      m.bindTooltip(p.label, { permanent: true, direction: 'right', offset: [8, 0], className: 'radio-label', opacity: Math.max(p.alpha, 0.5) });
+      const label = document.createElement('span'); // Leaflet reads strings as HTML
+      label.textContent = p.label;
+      m.bindTooltip(label, { permanent: true, direction: 'right', offset: [8, 0], className: 'radio-label', opacity: Math.max(p.alpha, 0.5) });
       m.on('click', () => onpick?.(p.id));
       m.addTo(layer);
     }

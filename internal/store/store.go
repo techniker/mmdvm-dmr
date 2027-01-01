@@ -537,7 +537,10 @@ func (s *Store) SetBattery(id uint32, b model.Battery) {
 
 // AddPosition stores a fix and updates the subscriber's last position.
 func (s *Store) AddPosition(p model.Position) {
-	j, _ := json.Marshal(p)
+	j, err := json.Marshal(p)
+	if err != nil {
+		return
+	}
 	_, _ = s.db.Exec(`INSERT INTO positions(id,ts,lat,lon,json) VALUES(?,?,?,?,?)`, p.ID, ms(p.TS), p.Lat, p.Lon, string(j))
 	_, _ = s.db.Exec(`INSERT INTO subscribers(id,pos_json) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET pos_json=excluded.pos_json`, p.ID, string(j))
 }
@@ -653,7 +656,7 @@ func (s *Store) Calls(q CallQuery) ([]model.Call, error) {
 	where := []string{"1=1"}
 	args := []any{}
 	if q.Before != "" {
-		where = append(where, "start < (SELECT start FROM calls WHERE id=?)")
+		where = append(where, "(start, id) < (SELECT start, id FROM calls WHERE id=?)")
 		args = append(args, q.Before)
 	}
 	if q.Src != 0 {
@@ -684,7 +687,7 @@ func (s *Store) Calls(q CallQuery) ([]model.Call, error) {
 		q.Limit = 50
 	}
 	args = append(args, q.Limit)
-	rows, err := s.db.Query(`SELECT `+callCols+` FROM calls WHERE `+strings.Join(where, " AND ")+` ORDER BY start DESC LIMIT ?`, args...)
+	rows, err := s.db.Query(`SELECT `+callCols+` FROM calls WHERE `+strings.Join(where, " AND ")+` ORDER BY start DESC, id DESC LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -790,7 +793,10 @@ func (s *Store) Messages(peer uint32, group *bool, limit int) ([]model.Message, 
 }
 
 func (s *Store) SaveEmergency(e model.Emergency) {
-	j, _ := json.Marshal(e)
+	j, err := json.Marshal(e)
+	if err != nil {
+		return // keep the stored record
+	}
 	_, _ = s.db.Exec(`INSERT INTO emergencies(id,started,state,json) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state, json=excluded.json`,
 		e.ID, ms(e.Started), e.State, string(j))
 }
@@ -855,6 +861,88 @@ func (s *Store) DeleteCalls(ids []string) int {
 		}
 	}
 	return n
+}
+
+const withAudio = `audio_path IS NOT NULL AND audio_path != ''`
+
+// CallCounts returns the number of stored calls and of those with a recording.
+func (s *Store) CallCounts() (calls, recordings int, err error) {
+	err = s.db.QueryRow(`SELECT COUNT(*), COUNT(CASE WHEN `+withAudio+` THEN 1 END) FROM calls`).Scan(&calls, &recordings)
+	return
+}
+
+// CallIDs returns the IDs of all calls, or only of those with a recording.
+func (s *Store) CallIDs(recorded bool) ([]string, error) {
+	q := `SELECT id FROM calls`
+	if recorded {
+		q += ` WHERE ` + withAudio
+	}
+	rows, err := s.db.Query(q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// ClearCalls deletes the recordings of many calls, and the calls themselves
+// unless they are to be kept. It works in small transactions: one per call
+// would take minutes on an SD card, a single one would block everything else.
+// It returns the IDs done, also when it fails half way.
+func (s *Store) ClearCalls(ids []string, keepCalls bool) ([]string, error) {
+	var done []string
+	for len(ids) > 0 {
+		n := min(len(ids), 200)
+		if err := s.clearCalls(ids[:n], keepCalls); err != nil {
+			return done, err
+		}
+		done = append(done, ids[:n]...)
+		ids = ids[n:]
+	}
+	return done, nil
+}
+
+func (s *Store) clearCalls(ids []string, keepCalls bool) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	change := `DELETE FROM calls WHERE id=?`
+	if keepCalls {
+		change = `UPDATE calls SET audio_path='', frames=0 WHERE id=?`
+	}
+	var files []string
+	for _, id := range ids {
+		var path sql.NullString
+		if err := tx.QueryRow(`SELECT audio_path FROM calls WHERE id=?`, id).Scan(&path); errors.Is(err, sql.ErrNoRows) {
+			continue // deleted in the meantime
+		} else if err != nil {
+			return err
+		}
+		if path.String != "" {
+			files = append(files, path.String)
+		}
+		if _, err := tx.Exec(change, id); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for _, f := range files {
+		_ = os.Remove(filepath.Join(s.recDir, f))
+		_ = os.Remove(filepath.Join(s.recDir, f+".wav"))
+	}
+	return nil
 }
 
 // DeleteSubscribers removes radios from the directory together with their

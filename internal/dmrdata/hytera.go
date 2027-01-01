@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -139,13 +140,13 @@ func ParseHyteraLocation(b []byte) (HyteraLocation, error) {
 		lon = -lon
 	}
 	l.Lat, l.Lon = lat, lon
-	if !okLat || !okLon {
+	if !okLat || !okLon || math.Abs(lat) > 90 || math.Abs(lon) > 180 {
 		l.Valid = false
 	}
-	if v, err := strconv.ParseFloat(field(g[34:37]), 64); err == nil {
+	if v, err := parseNumber(field(g[34:37])); err == nil {
 		l.SpeedKmh = v * 1.852
 	}
-	if v, err := strconv.ParseFloat(field(g[37:40]), 64); err == nil {
+	if v, err := parseNumber(field(g[37:40])); err == nil {
 		l.Heading = v
 	}
 	l.Time = nmeaTime(field(g[1:7]), field(g[7:13]))
@@ -156,13 +157,22 @@ func field(b []byte) string {
 	return strings.TrimSpace(strings.Trim(string(b), "\x00"))
 }
 
+// parseNumber is ParseFloat without "NaN" and "Inf", which JSON cannot hold.
+func parseNumber(s string) (float64, error) {
+	v, err := strconv.ParseFloat(s, 64)
+	if err == nil && (math.IsNaN(v) || math.IsInf(v, 0)) {
+		err = strconv.ErrRange
+	}
+	return v, err
+}
+
 // nmeaDeg converts (d)ddmm.mmmm to decimal degrees.
 func nmeaDeg(s string, degDigits int) (float64, bool) {
 	if len(s) < degDigits+2 {
 		return 0, false
 	}
 	d, err1 := strconv.Atoi(s[:degDigits])
-	m, err2 := strconv.ParseFloat(s[degDigits:], 64)
+	m, err2 := parseNumber(s[degDigits:])
 	if err1 != nil || err2 != nil {
 		return 0, false
 	}

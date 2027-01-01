@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -192,14 +193,38 @@ func (b *Bridge) session(ctx context.Context, c Config) error {
 	b.setStatus(Status{Enabled: true, Connected: true})
 	b.log.Info("mqtt connected", "broker", u.Host, "topic", base)
 	b.snapshot()
+
+	// Radios deleted while the broker was out of reach still have their last
+	// state there: read back what is retained and clear what is gone.
+	var old struct {
+		sync.Mutex
+		topics []string
+	}
+	own := []string{base + "/radio/+/state", base + "/radio/+/call", base + "/radio/+/emergency"}
+	cl.SubscribeMultiple(map[string]byte{own[0]: 1, own[1]: 1, own[2]: 1}, func(_ paho.Client, m paho.Message) {
+		if m.Retained() && len(m.Payload()) > 0 {
+			old.Lock()
+			old.topics = append(old.topics, strings.TrimPrefix(m.Topic(), base+"/"))
+			old.Unlock()
+		}
+	})
+	readBack := time.After(5 * time.Second)
 	for {
 		select {
 		case <-ctx.Done():
+			if n := b.cfg(); !n.Enabled || n.Broker != c.Broker || n.base() != base {
+				b.clearRadios() // nothing would update or delete it any more
+			}
 			// Leaving in good order: the broker does not send the will.
 			cl.Publish(base+"/status", 1, true, "offline").WaitTimeout(2 * time.Second)
 			return nil
 		case err := <-lost:
 			return err
+		case <-readBack:
+			cl.Unsubscribe(own...)
+			old.Lock()
+			b.clearUnknown(old.topics)
+			old.Unlock()
 		case m := <-in:
 			b.handle(m.topic, m.payload)
 		case e, ok := <-ev:
@@ -225,6 +250,11 @@ func finish(ctx context.Context, t paho.Token) error {
 func (b *Bridge) attach(base string, pub func(string, bool, []byte)) {
 	b.mu.Lock()
 	b.base, b.publish = base, pub
+	if pub == nil {
+		// Progress is not followed while offline: requests left here would
+		// never be closed and count as open for good.
+		clear(b.refs)
+	}
 	b.mu.Unlock()
 }
 
@@ -267,7 +297,7 @@ func (b *Bridge) snapshot() {
 	ems, _ := b.eng.Emergencies(false)
 	seen := map[uint32]bool{}
 	for _, em := range ems {
-		if !seen[em.Radio] {
+		if _, known := b.eng.Store().Subscriber(em.Radio); known && !seen[em.Radio] {
 			seen[em.Radio] = true
 			b.send(radioTopic(em.Radio, "emergency"), true, em)
 		}
@@ -307,10 +337,35 @@ func (b *Bridge) event(ev model.Event) {
 	case []uint32:
 		if ev.Type == "subscribers_deleted" {
 			for _, id := range d {
-				for _, sub := range []string{"state", "call", "emergency"} {
-					b.send(radioTopic(id, sub), true, nil)
-				}
+				b.clearRadio(id)
 			}
+		}
+	}
+}
+
+// clearRadio removes what is retained about a radio.
+func (b *Bridge) clearRadio(id uint32) {
+	for _, sub := range []string{"state", "call", "emergency"} {
+		b.send(radioTopic(id, sub), true, nil)
+	}
+}
+
+func (b *Bridge) clearRadios() {
+	subs, _ := b.eng.Store().Subscribers()
+	for _, s := range subs {
+		b.clearRadio(s.ID)
+	}
+}
+
+// clearUnknown clears the retained topics of radios not in the directory.
+func (b *Bridge) clearUnknown(topics []string) {
+	for _, t := range topics {
+		var id uint32
+		if _, err := fmt.Sscanf(t, "radio/%d/", &id); err != nil {
+			continue
+		}
+		if _, ok := b.eng.Store().Subscriber(id); !ok {
+			b.send(t, true, nil)
 		}
 	}
 }

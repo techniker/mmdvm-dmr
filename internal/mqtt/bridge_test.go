@@ -236,3 +236,30 @@ func TestConfig(t *testing.T) {
 		t.Error("a disabled section must be valid")
 	}
 }
+
+// Requests do not stay open for good when the connection is lost.
+func TestOpenRequestsEndWithTheConnection(t *testing.T) {
+	r := newRig(t)
+	r.b.handle("dmr/radio/1001/send/message", []byte("Hallo"))
+	r.result("dmr/radio/1001/result", "message", "sent")
+	r.b.attach("dmr", nil)
+	r.b.mu.Lock()
+	defer r.b.mu.Unlock()
+	if len(r.b.refs) != 0 {
+		t.Errorf("still open: %v", r.b.refs)
+	}
+}
+
+// Only radios that are no longer in the directory are cleared.
+func TestClearUnknown(t *testing.T) {
+	r := newRig(t)
+	if err := r.st.UpdateDirectory(model.Subscriber{ID: 1001, Name: "known"}); err != nil {
+		t.Fatal(err)
+	}
+	r.b.clearUnknown([]string{"radio/1001/state", "radio/1002/state", "radio/1002/call", "radio/x/state"})
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.out) != 2 || r.out[0] != (sent{"dmr/radio/1002/state", true, ""}) || r.out[1] != (sent{"dmr/radio/1002/call", true, ""}) {
+		t.Errorf("published %+v", r.out)
+	}
+}

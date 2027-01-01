@@ -117,9 +117,13 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 
 // redact strips details anonymous viewers should not see.
 func redact(ev model.Event) model.Event {
-	if c, ok := ev.Data.(model.Call); ok {
-		c.Notes, c.Tags, c.Position, c.Dispatcher = "", nil, nil, ""
-		ev.Data = c
+	switch d := ev.Data.(type) {
+	case model.Call:
+		d.Notes, d.Tags, d.Position, d.Dispatcher, d.SrcName = "", nil, nil, "", ""
+		ev.Data = d
+	case model.Channel:
+		d.Owner = "" // a user name, or the text of an announcement
+		ev.Data = d
 	}
 	return ev
 }

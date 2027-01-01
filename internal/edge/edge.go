@@ -64,6 +64,11 @@ func New(cfgPath, dataDir, version string, eng *engine.Engine, cfg Config, log *
 	for i := range n.trackers {
 		n.trackers[i] = &slotTracker{slot: uint8(i)}
 	}
+	key, err := loadAPKey(dataDir)
+	if err != nil {
+		log.Error("access point key", "err", err)
+	}
+	apKey = key
 	n.wifi = newWifiManager(log)
 	return n
 }

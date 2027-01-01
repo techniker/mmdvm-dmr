@@ -1,9 +1,7 @@
 /dist/
 /image/.cache/
 /web/node_modules/
-/.playwright-mcp/
 *.credentials.txt
 .DS_Store
 /web/dist/*
 !/web/dist/.gitkeep
-/.remember/

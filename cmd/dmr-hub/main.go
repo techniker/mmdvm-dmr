@@ -33,6 +33,7 @@ func main() {
 	httpAddr := flag.String("http", app.Env("DMR_HTTP_LISTEN", ":8080"), "HTTP listen address")
 	hbAddr := flag.String("homebrew", app.Env("DMR_HOMEBREW_LISTEN", ""), "Homebrew UDP listen address (overrides config)")
 	vocMax := flag.Int("vocoder-max", 8, "maximum concurrent vocoder streams")
+	proxies := flag.String("trusted-proxies", app.Env("DMR_TRUSTED_PROXIES", ""), "addresses or networks of reverse proxies that set X-Real-IP, comma-separated")
 	debug := flag.Bool("debug", false, "debug logging")
 	showVersion := flag.Bool("version", false, "print version")
 	flag.Parse()
@@ -41,6 +42,10 @@ func main() {
 		return
 	}
 	web.Version = version
+	if err := web.SetTrustedProxies(*proxies); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 	ring := sysutil.NewRing(5000)
 	log := sysutil.NewLogger(ring, *debug)
 	log.Info("dmr-hub starting", "version", version, "data", *dataDir)

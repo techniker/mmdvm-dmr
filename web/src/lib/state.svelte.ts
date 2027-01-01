@@ -364,6 +364,11 @@ function handleEvent(type: string, data: unknown) {
       }
       break;
     }
+    case 'recordings_deleted': {
+      const gone = new Set(data as string[]);
+      lists.lastHeard = lists.lastHeard.map((x) => (x.id && gone.has(x.id) ? { ...x, hasAudio: false } : x));
+      break;
+    }
     case 'calls_deleted': {
       const gone = new Set(data as string[]);
       lists.lastHeard = lists.lastHeard.filter((x) => !x.id || !gone.has(x.id));

@@ -2,14 +2,19 @@ package edge
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"log/slog"
+	"math/big"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"sixtopia.net/mmdvm-dmr/internal/sysutil"
 )
 
 // wifiManager keeps the Pi on a known network and falls back to an access
@@ -309,24 +314,35 @@ func (w *wifiManager) Mode() string {
 	return w.mode
 }
 
-// APPassword is the configured AP key or, if none is set, a per-device key
-// derived from the board serial number (shown on the OLED in AP mode).
+// apKey is the access point key of this device, see loadAPKey.
+var apKey string
+
+// APPassword is the configured key of the access point or, if none is set, the
+// random one of this device (shown on the OLED in AP mode).
 func APPassword(c WifiCfg) string {
 	if c.APPSK != "" {
 		return c.APPSK
 	}
-	serial := "00000000"
-	if b, err := os.ReadFile("/proc/cpuinfo"); err == nil {
-		for _, l := range strings.Split(string(b), "\n") {
-			if strings.HasPrefix(l, "Serial") {
-				if f := strings.Fields(l); len(f) > 0 {
-					serial = f[len(f)-1]
-				}
-			}
+	return apKey
+}
+
+// loadAPKey reads the random access point key and creates it on first use.
+// Letters and digits that look alike on the display are left out.
+func loadAPKey(dataDir string) (string, error) {
+	path := filepath.Join(dataDir, "ap-key")
+	if b, err := os.ReadFile(path); err == nil {
+		if k := strings.TrimSpace(string(b)); len(k) >= 8 {
+			return k, nil
 		}
 	}
-	if len(serial) > 8 {
-		serial = serial[len(serial)-8:]
+	const chars = "abcdefghjkmnpqrstuvwxyz23456789"
+	k := make([]byte, 12)
+	for i := range k {
+		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(chars))))
+		if err != nil {
+			return "", err
+		}
+		k[i] = chars[n.Int64()]
 	}
-	return "dmr-" + strings.ToLower(serial)
+	return string(k), sysutil.WriteFileAtomic(path, append(k, '\n'), 0o600)
 }

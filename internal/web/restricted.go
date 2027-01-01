@@ -29,6 +29,9 @@ func visibleChannels(l []model.Channel, u *model.User) []model.Channel {
 	if !isAdmin(u) {
 		for i := range l {
 			l[i] = hideCall(l[i])
+			if u == nil {
+				l[i].Owner = ""
+			}
 		}
 	}
 	return l

@@ -3,11 +3,13 @@ package homebrew
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"sync"
@@ -30,8 +32,7 @@ type PeerInfo struct {
 type peer struct {
 	info  PeerInfo
 	addr  *net.UDPAddr
-	salt  [4]byte
-	stage int // 1 salt sent, 2 authed, 3 configured
+	stage int // 2 authed, 3 configured
 }
 
 // ServerEvent notifies about peer state changes.
@@ -49,9 +50,25 @@ type Server struct {
 	rx     chan Packet
 	events chan ServerEvent
 
+	saltKey [32]byte
+
 	mu    sync.Mutex
 	peers map[uint32]*peer
 }
+
+// saltPeriod is how long a login challenge stays valid (up to twice that).
+const saltPeriod = 15 * time.Second
+
+// salt returns the login challenge for a peer at an address. It is computed
+// instead of stored: packets from strangers, whose sender address may be
+// forged, neither use memory nor touch the state of a connected peer.
+func (s *Server) salt(id uint32, addr *net.UDPAddr, period int64) [4]byte {
+	m := hmac.New(sha256.New, s.saltKey[:])
+	fmt.Fprintf(m, "%d %s %d", id, addr, period)
+	return [4]byte(m.Sum(nil))
+}
+
+func currentPeriod() int64 { return time.Now().UnixNano() / int64(saltPeriod) }
 
 // Listen opens the UDP socket.
 func Listen(addr string, auth PeerAuth, log *slog.Logger) (*Server, error) {
@@ -66,8 +83,10 @@ func Listen(addr string, auth PeerAuth, log *slog.Logger) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{auth: auth, log: log, conn: conn, rx: make(chan Packet, 512),
-		events: make(chan ServerEvent, 64), peers: map[uint32]*peer{}}, nil
+	s := &Server{auth: auth, log: log, conn: conn, rx: make(chan Packet, 512),
+		events: make(chan ServerEvent, 64), peers: map[uint32]*peer{}}
+	_, _ = rand.Read(s.saltKey[:])
+	return s, nil
 }
 
 // RX delivers DMRD packets from authenticated peers.
@@ -194,38 +213,38 @@ func (s *Server) handle(pkt []byte, addr *net.UDPAddr) {
 			s.reply(addr, []byte("MSTNAK"), raw)
 			return
 		}
-		pe := s.peers[id]
-		if pe == nil {
-			pe = &peer{info: PeerInfo{ID: id}}
-			s.peers[id] = pe
-		}
-		if pe.info.Online {
-			pe.info.Online = false
-			s.emit(pe, false)
-		}
-		pe.addr = addr
-		pe.info.Addr = addr.String()
-		_, _ = rand.Read(pe.salt[:])
-		pe.stage = 1
-		s.reply(addr, []byte("RPTACK"), pe.salt[:])
+		salt := s.salt(id, addr, currentPeriod())
+		s.reply(addr, []byte("RPTACK"), salt[:])
 	case bytes.HasPrefix(pkt, []byte("RPTK")):
 		id, raw, ok := idOf(4)
 		if !ok || len(pkt) < 40 {
 			return
 		}
-		pe := s.peers[id]
-		pw, allowed := s.auth(id)
-		if pe == nil || !allowed || pe.stage != 1 || !sameAddr(pe.addr, addr) {
-			s.reply(addr, []byte("MSTNAK"), raw)
-			return
+		pw, valid := s.auth(id)
+		if valid {
+			valid = false
+			for period := currentPeriod(); period >= currentPeriod()-1 && !valid; period-- {
+				salt := s.salt(id, addr, period)
+				want := sha256.Sum256(append(salt[:], pw...))
+				valid = subtle.ConstantTimeCompare(want[:], pkt[8:40]) == 1
+			}
 		}
-		want := sha256.Sum256(append(append([]byte{}, pe.salt[:]...), pw...))
-		if subtle.ConstantTimeCompare(want[:], pkt[8:40]) != 1 {
+		if !valid {
 			s.log.Warn("peer auth failed", "id", id, "addr", addr)
-			pe.stage = 0
 			s.reply(addr, []byte("MSTNAK"), raw)
 			return
 		}
+		pe := s.peers[id]
+		if pe == nil {
+			pe = &peer{info: PeerInfo{ID: id}}
+			s.peers[id] = pe
+		}
+		if pe.info.Online { // signed in again, perhaps from another address
+			pe.info.Online = false
+			s.emit(pe, false)
+		}
+		pe.addr = addr
+		pe.info.Addr = addr.String()
 		pe.stage = 2
 		s.reply(addr, []byte("RPTACK"), raw)
 	case bytes.HasPrefix(pkt, []byte("RPTC")) && len(pkt) >= 302:

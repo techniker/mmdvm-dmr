@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from '../components/Icon.svelte';
   import SelectionBar from '../components/SelectionBar.svelte';
+  import DeleteAllCalls from '../components/DeleteAllCalls.svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import type { Call } from '../lib/types';
   import { api, qs } from '../lib/api';
@@ -27,25 +28,49 @@
 
   const PAGE = 50;
 
+  const MAX_PAGE = 500; // the most the server sends at once
+  let all = $state(false); // the whole list was asked for
+  let run = 0; // a newer request makes older ones stop
+  let askAll = $state(false);
+
   async function load(append = false) {
+    const me = ++run;
     loading = true;
     try {
-      const before = append && calls.length ? calls[calls.length - 1].id : undefined;
-      const list = await api.get<Call[]>(`/api/calls${qs({ limit: PAGE, before, src, dst, tag, q })}`);
-      calls = append ? [...calls, ...list] : list;
-      more = list.length === PAGE;
+      // Read at the start: typing in the filters must not mix two lists.
+      const filter = { src, dst, tag, q };
+      const limit = all ? MAX_PAGE : PAGE;
       if (!append) newCount = 0;
+      let list = append ? calls : [];
+      do {
+        const next = await api.get<Call[]>(`/api/calls${qs({ limit, before: list.at(-1)?.id, ...filter })}`);
+        if (me !== run) return;
+        const known = new Set(list.map((c) => c.id));
+        list = [...list, ...next.filter((c) => !known.has(c.id))];
+        more = next.length === limit;
+      } while (all && more);
+      calls = list;
     } catch (e) {
-      toast(`Could not load calls: ${(e as Error).message}`, 'error');
+      if (me === run) toast(`Could not load calls: ${(e as Error).message}`, 'error');
     } finally {
-      loading = false;
+      if (me === run) loading = false;
     }
+  }
+
+  function loadAll() {
+    all = true;
+    void load();
   }
 
   void load();
   const off = onEvent((type, data) => {
     if (type === 'call_end') newCount++;
     if (type === 'calls_deleted') dropLocal(data as string[]);
+    if (type === 'recordings_deleted') {
+      const gone = new Set(data as string[]);
+      calls = calls.map((c) => (gone.has(c.id) ? { ...c, hasAudio: false } : c));
+      if (sel && gone.has(sel.id)) sel = { ...sel, hasAudio: false };
+    }
   });
 
   function dropLocal(ids: string[]) {
@@ -115,6 +140,7 @@
   function search(ev: Event) {
     ev.preventDefault();
     sel = null;
+    all = false;
     void load();
   }
 
@@ -127,14 +153,24 @@
     {#if newCount}
       <button class="small" onclick={() => load()}><Icon name="refresh" size={18} /> {newCount} new call{newCount > 1 ? 's' : ''}</button>
     {/if}
+    <span class="spacer"></span>
+    {#if calls.length && !more}
+      <span class="muted">{calls.length === 1 ? '1 call' : `All ${calls.length} calls`} shown</span>
+    {:else if calls.length}
+      <button class="small" onclick={loadAll} disabled={loading}>{loading && all ? 'Loading all calls' : 'Show all calls'}</button>
+    {/if}
+    {#if can('admin')}
+      <button class="small danger" onclick={() => (askAll = true)}><Icon name="trash" size={18} /> Delete all recordings</button>
+    {/if}
   </div>
+  {#if askAll}<DeleteAllCalls onclose={() => (askAll = false)} ondone={() => load()} />{/if}
   <form class="filters panel" onsubmit={search} role="search">
     <label class="field"><span>Source ID</span><input bind:value={src} inputmode="numeric" placeholder="Any" /></label>
     <label class="field"><span>Destination</span><input bind:value={dst} inputmode="numeric" placeholder="Any" /></label>
     <label class="field"><span>Tag</span><input bind:value={tag} placeholder="Any" /></label>
     <label class="field grow"><span>Text in notes or names</span><input type="search" bind:value={q} placeholder="Callsign, name, alias, note" /></label>
     <button class="primary" type="submit"><Icon name="search" size={20} /> Search</button>
-    <button type="button" class="ghost" onclick={() => { src = dst = tag = q = ''; void load(); }}>Reset</button>
+    <button type="button" class="ghost" onclick={() => { src = dst = tag = q = ''; all = false; void load(); }}>Reset</button>
   </form>
 
   <div class="split">
@@ -178,7 +214,8 @@
           </tbody>
         </table>
         {#if more && calls.length}
-          <div class="more"><button onclick={() => load(true)} disabled={loading}>{loading ? 'Loading' : 'Load older calls'}</button></div>
+          <div class="more"><button onclick={() => load(true)} disabled={loading}>{loading ? 'Loading' : 'Load older calls'}</button>
+            <button onclick={loadAll} disabled={loading}>Show all calls</button></div>
         {/if}
       </div>
     </section>
@@ -255,6 +292,9 @@
 <style>
   .rec {
     height: 100%;
+  }
+  .spacer {
+    flex: 1;
   }
   .filters {
     display: flex;
@@ -368,7 +408,7 @@
   }
   @media (max-width: 1100px) {
     .split {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>

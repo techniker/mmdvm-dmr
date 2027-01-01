@@ -19,6 +19,9 @@ services:
       DMR_HTTP_LISTEN: ":8080"
       DMR_HOMEBREW_LISTEN: ":62031"
       DMR_VOCODER: /usr/local/bin/dmr-vocoder
+      # Caddy tells the hub each visitor's address (for the login limit). Only
+      # the compose network can reach port 8080, so private addresses are fine.
+      DMR_TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7
       TZ: ${TZ:-Europe/Berlin}
     ports:
       # Homebrew (MMDVM) peers: edge nodes connect here.

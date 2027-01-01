@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -33,6 +34,36 @@ func (e *Engine) DeleteCalls(ids []string, user string) []string {
 		e.Emit("calls_deleted", del)
 	}
 	return del
+}
+
+// DeleteAllCalls removes every recording, and the call list with it unless
+// keepCalls is set. Calls in progress are left alone. It returns how many
+// calls were cleared.
+func (e *Engine) DeleteAllCalls(keepCalls bool, user string) (int, error) {
+	// In this order: a call starting after the list was read is not in it.
+	ids, err := e.st.CallIDs(keepCalls)
+	if err != nil {
+		return 0, err
+	}
+	e.mu.Lock()
+	live := map[string]bool{}
+	for _, c := range e.chans {
+		if c.call != nil && c.call.rec != nil {
+			live[c.call.rec.ID] = true
+		}
+	}
+	e.mu.Unlock()
+	ids = slices.DeleteFunc(ids, func(id string) bool { return live[id] })
+	done, err := e.st.ClearCalls(ids, keepCalls)
+	if len(done) > 0 {
+		what, event := "all calls deleted", "calls_deleted"
+		if keepCalls {
+			what, event = "all recordings deleted", "recordings_deleted"
+		}
+		e.st.Audit(user, what, fmt.Sprint(len(done)), "")
+		e.Emit(event, done)
+	}
+	return len(done), err
 }
 
 // DeleteSubscribers removes radios from the directory (with their position

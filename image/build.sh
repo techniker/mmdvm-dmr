@@ -84,19 +84,22 @@ fetch() { # url dest [sha256]
 		echo "$3  $2" | shasum -a 256 -c - >/dev/null || die "checksum mismatch: $2"
 	fi
 }
+# Checksum from extras.sha256. Files you add in config.env need a line there.
+sum_of() { awk -v f="$1" '$2 == f { print $1; found = 1 } END { exit !found }' "$HERE/extras.sha256" ||
+	{ echo "ERROR: no checksum for $1 in image/extras.sha256" >&2; echo missing; }; }
 echo "==> Extras"
 fetch "$STM32FLASH_URL" "$EXTRAS/stm32flash.deb" "$STM32FLASH_SHA256"
 for f in $HATFW_FILES; do
-	fetch "https://github.com/juribeparada/MMDVM_HS/releases/download/$HATFW_VERSION/$f" "$EXTRAS/hatfw/$f"
+	fetch "https://github.com/juribeparada/MMDVM_HS/releases/download/$HATFW_VERSION/$f" "$EXTRAS/hatfw/$f" "$(sum_of "$f")"
 done
 # Timeslot 1 direct-mode builds (firmware/mmdvm_hs/build.sh)
 cp "$ROOT"/firmware/mmdvm_hs/*-ts1.bin "$EXTRAS/hatfw/"
 if [ "$TTS" = 1 ]; then
-	fetch "$PIPER_URL" "$EXTRAS/piper.tar.gz"
+	fetch "$PIPER_URL" "$EXTRAS/piper.tar.gz" "$(sum_of "$(basename "$PIPER_URL")")"
 	for v in $PIPER_VOICES; do
 		n=$(basename "$v")
-		fetch "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/$v.onnx" "$EXTRAS/piper-voices/$n.onnx"
-		fetch "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/$v.onnx.json" "$EXTRAS/piper-voices/$n.onnx.json"
+		fetch "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/$v.onnx" "$EXTRAS/piper-voices/$n.onnx" "$(sum_of "$n.onnx")"
+		fetch "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/$v.onnx.json" "$EXTRAS/piper-voices/$n.onnx.json" "$(sum_of "$n.onnx.json")"
 	done
 fi
 [ -s "$DIST/mmdvm-probe-linux-armv6" ] || echo "WARNING: dist/mmdvm-probe-linux-armv6 missing (make probe); not included"

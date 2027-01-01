@@ -1,12 +1,15 @@
 # MQTT
 
-With `mqtt` switched on (Settings, MQTT), the node connects to an MQTT 3.1.1
-broker. Every radio and talkgroup has its own topics. `dmr` below is the topic
-prefix (`mqtt.topic`); give every node its own when they share a broker.
+Through an MQTT broker, other programs can send texts, alerts and speech to radios
+and ask for their state. Switch it on in Settings under MQTT. The broker has to
+support MQTT 3.1.1.
+
+Every radio and talkgroup has its own topics. They start with a prefix that you can
+set, `dmr` in the examples below. If several nodes share a broker, give each its own.
 
 IDs are DMR IDs. Messages are sent with QoS 1.
 
-## Requests: application → node
+## Sending requests
 
 The payload is plain text or a JSON object. In JSON, `ref` is any text of yours;
 it is returned with every answer.
@@ -39,7 +42,9 @@ Requests must not be retained: retained ones are ignored, and requests sent whil
 the node is offline are lost, so that no old text goes on air later. Disabling
 radios and remote monitor are not available over MQTT.
 
-## Answers: `dmr/radio/<id>/result`, `dmr/talkgroup/<id>/result`
+## Answers
+
+They arrive on `dmr/radio/<id>/result` and `dmr/talkgroup/<id>/result`:
 
 ```json
 {"request":"battery","ref":"q7","id":"887c327fd1f60f19","state":"acked","result":{"percent":69,"voltage":7.37},"ts":"2026-12-25T10:00:00Z"}
@@ -57,7 +62,7 @@ for every change of `state`:
 
 `error` says why a request was refused.
 
-## What happens on the radio side: node → application
+## Events from the radios
 
 | topic | retained | payload |
 |---|---|---|
@@ -69,6 +74,13 @@ for every change of `state`:
 | `dmr/radio/<id>/alert` | no | call alert received from the radio |
 
 The objects are those of [api.md](api.md). Remote monitor calls are not published.
+
+When you delete a radio from the directory, its retained topics are cleared. If the
+broker can't be reached at that moment, this happens shortly after the next
+connection. They are also cleared when you switch MQTT off or change the broker or
+prefix while connected.
+
+If the connection is lost, requests that are still open get no further answer.
 
 ## Example
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 
 	"sixtopia.net/mmdvm-dmr/internal/announce"
@@ -262,6 +263,10 @@ func Defaults() Config {
 	}
 }
 
+// alsaDevice allows sound cards only. ALSA also has plugins that write files
+// or start programs, selected by the device name.
+var alsaDevice = regexp.MustCompile(`^(default|(plug)?hw:[A-Za-z0-9_,=]+)$`)
+
 // Validate checks ranges that would otherwise fail on the modem or radio.
 func (c *Config) Validate() error {
 	var errs []string
@@ -272,6 +277,11 @@ func (c *Config) Validate() error {
 	if a := c.Analog; a.Enabled {
 		if strings.TrimSpace(a.Device) == "" {
 			errs = append(errs, "analog.device is required")
+		}
+		for _, d := range []string{a.Device, a.PlaybackDevice} {
+			if d != "" && !alsaDevice.MatchString(d) {
+				errs = append(errs, `analog devices must be "default" or like "plughw:1,0"`)
+			}
 		}
 		if a.Squelch != "vox" && a.Squelch != "cos" {
 			errs = append(errs, `analog.squelch must be "vox" or "cos"`)

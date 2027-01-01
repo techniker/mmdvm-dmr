@@ -74,7 +74,7 @@ func (r *mbReader) byte1() byte {
 }
 
 func (r *mbReader) bytes(n int) []byte {
-	if n < 0 || r.i+n > len(r.b) {
+	if n < 0 || n > len(r.b)-r.i {
 		r.err = true
 		r.i = len(r.b)
 		return nil
@@ -99,6 +99,12 @@ func (r *mbReader) uintvar() uint32 {
 	}
 	r.err = true
 	return 0
+}
+
+// length reads a uintvar used as a length. Values beyond the document are
+// capped just above its size: they stay invalid, but fit a 32-bit int.
+func (r *mbReader) length() int {
+	return int(min(r.uintvar(), uint32(len(r.b)+1)))
 }
 
 // sintvar: as uintvar, the first octet carries the sign in bit 6.
@@ -241,7 +247,7 @@ func ParseLRRP(b []byte) (LRRPReport, error) {
 	var rep LRRPReport
 	r := &mbReader{b: b}
 	rep.DocID = r.uintvar()
-	n := int(r.uintvar())
+	n := r.length()
 	if r.err {
 		return rep, fmt.Errorf("%w: short document header", ErrLRRP)
 	}
@@ -257,7 +263,7 @@ func ParseLRRP(b []byte) (LRRPReport, error) {
 	body := &mbReader{b: b[r.i : r.i+n]}
 	if rep.DocID&lrrpNCDT == 0 {
 		// Constant data table: length then table (or 1 = reuse previous).
-		cdt := int(body.uintvar())
+		cdt := body.length()
 		if cdt > 1 {
 			body.bytes(cdt)
 		}
@@ -291,7 +297,7 @@ func ParseLRRP(b []byte) (LRRPReport, error) {
 func parseCommonToken(r *mbReader, tok byte, rep *LRRPReport) bool {
 	switch tok {
 	case 0x22: // request-id, opaque
-		l := int(r.uintvar())
+		l := r.length()
 		rep.RequestID = append([]byte(nil), r.bytes(l)...)
 	case 0x23: // request-id, 1 octet
 		rep.RequestID = append([]byte(nil), r.bytes(1)...)
@@ -345,7 +351,7 @@ func parseReportToken(r *mbReader, tok byte, rep *LRRPReport) bool {
 		rep.Result, rep.HasResult = 0, true
 	case 0x39: // operation-error: result-code + opaque info
 		rep.Result, rep.HasResult = int(r.uintvar()), true
-		l := int(r.uintvar())
+		l := r.length()
 		rep.ResultInfo = append([]byte(nil), r.bytes(l)...)
 	case 0x51: // circle-2d: lat, lon, radius
 		pos()

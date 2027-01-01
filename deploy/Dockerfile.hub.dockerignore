@@ -1,6 +1,5 @@
 # Build context is the repository root; keep it small.
-.git
-.remember
+.*
 **/node_modules
 web/dist
 image/.cache

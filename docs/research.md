@@ -1,184 +1,201 @@
-# Research notes: open questions resolved (2026-12-09)
+# Protocol notes
 
-Confidence: **H** high (spec text, on-air capture or several independent
-implementations), **M** medium (one implementation or strong analogy),
-**L** low (inference).
+Much of what DMR radios say to each other beyond voice isn't officially documented.
+These notes collect what is known about it, where it comes from, and how far to
+trust it. They were written in December 2026.
 
-## 1. MOTOTRBO signalling (CSBK, FID 0x10)
+The tables rate each finding: **high** means it is in a specification, was recorded
+on the air, or is confirmed by several independent projects. **Medium** means one
+project or a strong similarity, **low** an educated guess.
 
-Bytes are the 12-byte CSBK: 0 = LB/PF/opcode, 1 = FID, 2–9 data, 10–11 CRC-CCITT ^ A5A5.
+## 1. Motorola signalling
 
-| Function | Layout | Conf. | Implemented |
+Signalling is sent in CSBK blocks of 12 bytes. Byte 0 is the opcode with two flags,
+byte 1 the manufacturer (`10` for Motorola), bytes 2 to 9 the data, and bytes 10 and
+11 the checksum (CRC-CCITT, XOR `A5A5`).
+
+| Function | Bytes | Trust | In this project |
 |---|---|---|---|
-| Radio check request | `A4 10 00 00 <checker 3> <checked 3>` | H (on-air capture) | yes, test against capture |
-| Radio check answer | same, byte 3 = `0x80` | H | yes |
-| Emergency alarm | `A7 10 xx 00 <group 3> <radio 3>` | H for IDs | yes |
-| Emergency alarm ack | `A0 10 A7 00 <radio 3> <acknowledger 3>` (opcode 0x20, byte 2 = 0x80 \| 0x27) | H (confirmed with a radio, 2026-12-24) | yes, sent when an operator acknowledges (`emergencyAutoAck`, default on) |
-| Call alert / ack | 0x1F: `<alerted> <caller>`; 0x20: `<caller> <alerted>` | H for IDs | not used |
-| Inhibit / uninhibit | `A4 10 00 7F` / `7E <sender 3> <target 3>`; the radio returns the frame with byte 3 = `0xFF` / `0xFE` | M (function codes from dvmhost; ID order as in the captured radio check, same opcode) | yes, not yet tried on a radio |
-| Remote monitor | not public | – | with a captured frame (`dispatch.remoteMonitorFrame`) |
+| Radio check | `A4 10 00 00 <sender 3> <target 3>` | high, recorded | yes |
+| Answer to it | the same with byte 3 = `80` | high | yes |
+| Emergency alarm | `A7 10 xx 00 <group 3> <radio 3>` | high for the IDs | yes |
+| Alarm acknowledgement | `A0 10 A7 00 <radio 3> <sender 3>` | high, confirmed with a radio | yes |
+| Call alert | opcode 1F, `<target> <caller>`; answer opcode 20, `<caller> <target>` | high for the IDs | yes |
+| Disable, enable | `A4 10 00 7F` or `7E`, then `<sender 3> <target 3>`; the radio answers with byte 3 = `FF` or `FE` | medium | yes, not tried on a radio yet |
+| Remote monitor | not published | – | with a frame you record yourself |
 
-- The repeater never acknowledges an alarm itself; an "acknowledging supervisor"
-  radio does (System Planner §2.3.4). The hub takes that role, but only once an
-  operator presses Acknowledge (or Clear); later alarm retries are answered again. Only one
-  acknowledger per group/slot: turn `emergencyAutoAck` off if a supervisor radio
-  exists.
-- A disabled radio still answers uninhibit and remote monitor (System Planner).
-- Remote monitor: the target radio starts a private call to the requester (System
-  Planner), which is how the command is counted as answered. The frame is in none
-  of dvmhost, node-dmr-lib, ok-dmrlib, dmr-kaitai, dsd-fme, dsd-neo, SDRTrunk,
-  dmrgo, RadioFoundry and Moto.Net (checked 2026-12-24); IPSC only has the call
-  types 0x4D/0x4E for it. Unknown vendor CSBKs are logged as `unknown signalling`
-  with all 10 bytes and both IDs.
-- Hytera inhibit and remote monitor exist as RCP commands on the wired/IP side
-  (0x0849/0x084A, 0x0834); the on-air frames are not published.
-- Radio behaviour: *Alarm Only* and *Alarm and Call* retry (impolite, then polite)
-  until acked or retries exhausted; *Alarm with Voice to Follow* sends one alarm,
-  unacknowledged, then hot-mic.
-- MMDVMHost labels the radio-check request/answer the wrong way round (the IDs are right).
-- Sources: MOTOTRBO System Planner 68007024085; RadioFoundry PR #917 (capture);
-  DVMProject dvmhost `CSBK_EXT_FNCT`; rick51231/node-dmr-lib `src/DMR/CSBK`;
-  g4klx/MMDVMHost commits ecf21f9, 82024fa.
+**Emergency alarms.** Repeaters never acknowledge an alarm. That is done by a radio
+set up as supervisor, and here by the dispatcher, once an operator presses
+Acknowledge or Clear. Repeats of the same alarm are then answered automatically.
+There may only be one such station per group and timeslot, so switch off
+`emergencyAutoAck` if you use a supervisor radio.
 
-## 2. Data transport to MOTOTRBO radios
+Radios set to *Alarm Only* or *Alarm and Call* repeat the alarm until it is
+acknowledged or their attempts run out. *Alarm with Voice to Follow* sends it once,
+expects no answer and opens the microphone.
 
-| Topic | Finding | Conf. |
+**Disabling.** The function codes come from dvmhost. The order of the two IDs is
+taken from the recorded radio check, which uses the same opcode. A disabled radio
+still answers the enable and remote monitor commands.
+
+**Remote monitor.** The radio answers with a private call to whoever asked, and that
+is how success is recognised here. The command itself is in none of dvmhost,
+node-dmr-lib, ok-dmrlib, dmr-kaitai, dsd-fme, dsd-neo, SDRTrunk, dmrgo, RadioFoundry
+or Moto.Net. Unknown signalling is written to the log as `unknown signalling`, with
+all data bytes and both IDs.
+
+**Hytera** has commands for disabling and remote monitor on the network side of its
+repeaters (`0849`, `084A`, `0834`). What is sent on the air isn't published.
+
+MMDVMHost names the radio check and its answer the wrong way round. The IDs it shows
+are right.
+
+*Sources: MOTOTRBO System Planner 68007024085, section 2.3.4; RadioFoundry pull
+request 917; dvmhost (`CSBK_EXT_FNCT`); node-dmr-lib (`src/DMR/CSBK`); MMDVMHost
+commits ecf21f9 and 82024fa.*
+
+## 2. Data to and from MOTOTRBO radios
+
+| Topic | Finding | Trust |
 |---|---|---|
-| Outbound mode | Unconfirmed rate 1/2, SAP 4, full IPv4/UDP is accepted; group data is always unconfirmed | H |
-| Inbound confirmed data | Response header (DPF 1, class 0 type 1, status N(S)) within ~180 ms (TS 102 361-3 A.1); radio retries up to 3× | H |
-| Compressed header (SAP 3) | Motorola "DMR standard" port IDs = index + 94: 95 LRRP, 97 ARS, 98 TMS, 99 telemetry; DAID 2 = group network | H (97/98), M (95/99) |
-| Motorola proprietary compression | SAP 9 second header with raw indices 1/3/4/5 | H — not implemented (radios also accept uncompressed) |
-| Preambles | CPS "TX Preamble Duration"; 960 ms often default (scanning radios), 120–360 ms enough otherwise | M |
-| TMS | Empty address field correct for direct messages; UCS-2LE; 5-bit sequence; leading CR-LF = empty subject | H |
-| LRRP requests | Our immediate/triggered/stop encodings match reference vectors byte for byte | H |
-| LRRP results | 0x10 no fix, 0x200 GPS initialising, 0x16 duplicate (trigger active), 0x0A invalid | M |
-| ARS | Ack `BF <refresh>` (30-min units) or `3F`; reply from the identity the radio addressed (DMR + IP), ports swapped | H |
-| ARS timing | Radio registers 5–15 s after power-on; retries 49–91 s ×5 then every 300 s | H |
+| Sending to radios | Unconfirmed data at rate 1/2 with full IPv4 and UDP headers is accepted. Data to groups is always unconfirmed. | high |
+| Confirmed data from radios | They expect an answer within about 180 ms and otherwise send up to three more times. | high |
+| Compressed headers (SAP 3) | With "DMR standard", the port is the Motorola index plus 94: 95 LRRP, 97 ARS, 98 TMS, 99 telemetry. | high for 97 and 98, medium for the others |
+| Motorola's own compression | A second header with SAP 9 and the plain index. Not supported here; radios also accept uncompressed data. | high |
+| Preamble | The programming software often sets 960 ms, meant for scanning radios. Otherwise 120 to 360 ms are enough. | medium |
+| Texts (TMS) | The address field is empty for direct messages. Text is UCS-2, low byte first, with a 5-bit counter. A leading line break means an empty subject. | high |
+| Position requests (LRRP) | The requests sent here match known examples byte for byte. | high |
+| Position errors | `10` no fix, `200` GPS starting, `16` tracking already active, `0A` invalid | medium |
+| Registration (ARS) | Acknowledged with `BF` and a refresh time in units of 30 minutes, or with `3F`. The answer must come from the address the radio wrote to. | high |
+| Registration timing | 5 to 15 s after switching on; if unanswered, five more tries 49 to 91 s apart, then every 300 s | high |
 
-Implemented: replies from the addressed identity, ARS refresh 30 min with
-presence timeout, ARS query answers count as presence, confirmed-data responses
-only for data addressed to the dispatcher ID, retransmission de-duplication,
-port-ID mapping, LRRP result texts, stable LRRP trigger ID started after the ARS
-ack, configurable preamble length (`dataPreambleMs`).
+A few consequences in this project: repeated packets are recognised and handled
+once. Data is confirmed only if it was addressed to the dispatcher. Tracking starts
+after the radio has registered. The preamble length can be set with
+`dataPreambleMs`.
 
-Sources: ETSI TS 102 361-3 V1.3.1 §7.2.4 and Annex A; MOTOTRBO ARS spec, TMS ADK
-guide and System Planner (archive.org "MototrboDocuments"); node-dmr-lib
-`Motorola/Network.js`; dsd-neo PR #762; KD8EYF/TRBO-NET; pboyd04/Moto.Net;
-SDRTrunk `lrrp/token/ResponseCode.java`; ok-dmrlib tests.
+*Sources: ETSI TS 102 361-3 V1.3.1, section 7.2.4 and annex A; Motorola's ARS and TMS
+documents and the System Planner ("MototrboDocuments" on archive.org); node-dmr-lib
+(`Motorola/Network.js`); dsd-neo pull request 762; KD8EYF/TRBO-NET; Moto.Net; SDRTrunk
+(`ResponseCode.java`); the tests of ok-dmrlib.*
 
 ## 3. Battery level
 
-The one method with a known format is **Motorola IMPRES over-the-air battery
-management, UDP 4012** (MOTOTRBO with IMPRES/IMPRES 2 batteries, codeplug option
-"over-the-air battery management", ARS pointing at the dispatcher).
-Exchange: DISCOVERY `01 00` → REGISTRATION → ACK `03 02 <RC4 hash of reg. ID>`
-→ QUERY `04 <id LE> 01 01 02` → REPLY (91 bytes; percent at byte 90, voltage
-bytes 38–39 LE /100 + 0.135 V, temperature bytes 40–41). Implemented and tested
-against six real pcaps (node-dmr-lib dumps); polled every `batteryPollMin`
-(default 15 min) plus a manual "Battery" action. Non-IMPRES batteries report
-status 0x07 and are shown as such; radios in a charger report 0x02.
+Only one method has a known format: Motorola's over-the-air battery management for
+IMPRES batteries, on UDP port 4012. It has to be enabled in the radio's programming,
+and the radio must register with the dispatcher.
 
-**Hytera: open.** The published descriptions of RRS, location, telemetry and text
-(ok-dmrlib, dmr-kaitai) have no battery level field; text acknowledgements only have a
-result code 0x06 "low battery". Location reports 0xA003/0xA004/0xD005, however,
-are described inconsistently ("variable data", "RSSI", "GPS and Bluetooth"), so newer
-radios may report it there. Hytera payloads that are not understood are
-logged in full; a log from such a radio is needed to go on.
+1. Dispatcher asks who is there: `01 00`
+2. The radio registers.
+3. Dispatcher acknowledges: `03 02`, followed by the registration ID encrypted with
+   RC4
+4. Dispatcher asks: `04 <request ID, low byte first> 01 01 02`
+5. The radio answers with 91 bytes. Percent is in byte 90, temperature in bytes 40 and
+   41. Voltage is in bytes 38 and 39, low byte first: divide by 100 and add 0.135 V.
 
-No over-the-air battery format known: Anytone, TYT/Retevis, Kenwood, Icom, Caltta, Ailunce; Motorola LRRP, ARRP and
-telemetry carry none either. TRBOnet Swift option boards can report battery but
-use an unpublished format.
+This was tested against six recordings from node-dmr-lib. Radios are asked every
+`batteryPollMin` minutes (15 by default) or at the press of a button. A battery without
+IMPRES reports status `07`, a radio in its charger `02`.
 
-## 4. Raspberry Pi Zero 2 W / Raspberry Pi OS Trixie
+**Hytera** remains open. The published descriptions of its services contain no battery
+level. Its position reports `A003`, `A004` and `D005` have parts that different sources
+describe differently, so newer radios may send it there. Payloads that aren't
+understood are logged in full.
 
-- **Fixed (critical):** the base image ships NetworkManager state
-  `WirelessEnabled=false`; NM keeps wlan0 soft-blocked regardless of rfkill. The
-  image now sets it to true and dmr-edge runs `nmcli radio wifi on`.
-- Wi-Fi power save disabled (`/etc/NetworkManager/conf.d/90-dmr-wifi.conf`) for audio latency.
-- AP profile: WPA2-only CCMP, PMF off, fixed channel 6 (brcmfmac AP quirks);
-  no rescans while in AP mode (they drop setup clients) — a scan cached before
-  the AP starts is shown instead. `ipv4.method shared` uses dnsmasq-base + nftables (both present).
-- First boot (resize, SSH keys, machine-id) is unaffected by disabling cloud-init
-  and masking userconfig; keep ` resize` in cmdline and `auto_initramfs=1`.
-- Pi 4 boots the 64-bit `kernel8.img` with the 32-bit userland. The image has no
-  `kernel7l.img`, so do not set `arm_64bit=0` for it.
-- Zero 2 W boots the 32-bit `kernel7.img` by default; `gpu_mem=16` without KMS is fine.
-- **UART:** `dtoverlay=disable-bt` puts the PL011 on GPIO14/15 = `/dev/ttyAMA0`;
-  MMDVM_HS firmware runs at a fixed **115200** baud.
-- **RSSI** is only sent by firmware built with `SEND_RSSI_DATA` (official HS_Hat,
-  ZUMspot builds yes; generic Jumbospot builds usually not). 12.288 MHz TCXO hats
-  need the `-12mhz` firmware.
-- **Firmware flashing:** BOOT0 = GPIO20, NRST = GPIO21. Kernels ≥ 6.6 number
-  GPIOs from 512, so `stm32flash -i 20,-21,21:-20` no longer works; use `pinctrl`:
-  `pinctrl set 20 op dh; pinctrl set 21 op dl; sleep 0.1; pinctrl set 21 op dh; sleep 0.2;
-  stm32flash -v -w fw.bin -g 0x0 /dev/ttyAMA0; pinctrl set 20 op dl; pinctrl set 21 op dl; sleep 0.1; pinctrl set 21 op dh`
-  (stop dmr-edge first; stm32flash is not in the image).
-- md380 vocoder: fixed mappings at 0x0800C000/0x20000000 are far above
-  `mmap_min_addr` (4096) and below the 2 GB VMSPLIT limit — fine. No published
-  throughput numbers for Zero 2 W; measure on the device.
+No format is known for Anytone, TYT, Retevis, Kenwood, Icom, Caltta or Ailunce.
 
-## 5. Germany: regulatory frame for this system (not legal advice)
+## 4. Raspberry Pi
 
-- **Attended hotspot** under your own callsign: an ordinary personal station.
-- **Unattended / internet-linked hotspot:** a remote-controlled or automatic
-  station (§13 AFuV) — needs a separate callsign assignment (site-specific
-  compatibility study, fixed frequency, fee).
-- **Remote operation** (§13a): Class A licensees only, with their personal
-  callsign; access protection to the state of the art; reachable by phone during
-  operation; contact details filed with BNetzA. **Shared remote use by a group
-  of amateurs is provided for club stations only** — dispatchers other than the
-  owner operating a personal hotspot over the hub are not covered.
-- Content: no third-party traffic except emergencies/disasters (§5(5) AFuG), no
-  encryption (§16(8) AFuV), no commercial interest.
-- **Frequency:** DARC 70 cm band plan (05/2025): 433.6125–433.6875 MHz
-  "Digital, e.g. attended DV hotspots or simplex"; 433.450 MHz DV calling.
-  The default is now **433.625 MHz** (was 438.800 MHz, an FM repeater output segment).
-- Power: hotspots run 10–20 mW; remote/automatic stations > 30 MHz are capped at 50 W ERP.
-- For dispatch with non-licensed operators, the system must run on a commercial
-  (Betriebsfunk) frequency assignment.
+These points are easy to trip over when changing the image.
 
-Sources: gesetze-im-internet.de AFuV §§13, 13a, 16 and Anlage 1, AFuG §5; DARC
-VUS "Automatische Stationen"; DARC UHF band plan 05/2025.
+**Wi-Fi**
 
-## 6. MOTOTRBO job tickets (2026-12-16)
+- Raspberry Pi OS ships with Wi-Fi switched off in NetworkManager
+  (`WirelessEnabled=false`). `rfkill` alone doesn't change that. The image sets it to
+  true, and dmr-edge also runs `nmcli radio wifi on`.
+- Power saving is off, because it delays live audio.
+- The setup access point uses WPA2 and channel 6, which the Pi's Wi-Fi driver handles
+  reliably. While it is active the Pi doesn't scan, since that would disconnect
+  clients. It shows the networks it found before.
 
-| Topic | Finding | Conf. |
+**Booting**
+
+- Keep `resize` in `cmdline.txt` and `auto_initramfs=1` in `config.txt`; the first boot
+  needs them.
+- A Pi 4 starts the 64-bit kernel with 32-bit programs. The image has no 32-bit kernel
+  for it, so don't set `arm_64bit=0`.
+- A Zero 2 W starts the 32-bit kernel.
+
+**The hat**
+
+- `dtoverlay=disable-bt` puts the good serial port on the header, as `/dev/ttyAMA0`. The
+  hat always runs at 115200 baud.
+- Signal strength is only reported by firmware built with `SEND_RSSI_DATA`. The official
+  builds for MMDVM_HS_Hat and ZUMspot have it, many Jumbospot builds don't.
+- Hats with a 12.288 MHz crystal need the `-12mhz` firmware.
+- Since kernel 6.6, `stm32flash` can no longer switch the reset and boot pins itself,
+  because GPIO numbers now start at 512. `dmr-hat-flash` uses `pinctrl` for that.
+
+## 5. Germany: what the rules say
+
+This is a summary and not legal advice.
+
+- **A hotspot you attend** and run under your own callsign is an ordinary amateur
+  station.
+- **An unattended or internet-linked hotspot** counts as a remote-controlled or
+  automatic station (§13 AFuV). It needs its own callsign for a fixed site and
+  frequency.
+- **Remote operation** (§13a AFuV) is for holders of a class A licence with their own
+  callsign. Access must be protected, you must be reachable by phone during operation,
+  and the Bundesnetzagentur must have your contact details. Only club stations may be
+  shared by several people, so other amateurs dispatching through your personal
+  hotspot isn't covered.
+- **Content:** no encryption (§16 (8) AFuV), nothing for third parties except in
+  emergencies and disasters (§5 (5) AFuG), nothing commercial.
+- **Frequency:** the DARC band plan of May 2025 lists 433.6125 to 433.6875 MHz for
+  uses such as attended hotspots. The default here is 433.625 MHz.
+- **Power:** hotspots have 10 to 20 mW. Automatic stations above 30 MHz may use up to
+  50 W ERP.
+- **Dispatching with people who have no licence** needs a commercial frequency
+  assignment (Betriebsfunk).
+
+*Sources: AFuV sections 13, 13a and 16 with annex 1, and AFuG section 5, on
+gesetze-im-internet.de; DARC, "Automatische Stationen" and UHF band plan 05/2025.*
+
+## 6. MOTOTRBO job tickets
+
+| Topic | Finding | Trust |
 |---|---|---|
-| CPS settings | Job Ticket Server ID (radio ID of the server = dispatcher ID), Job Ticket Server UDP port (default 4013), "Enable Enhanced Job Ticket" / new protocol | H (CPS help, DP4801e user guide) |
-| Statuses | Up to 12 (action/response text, status folder, last-state flag); keys 1–9 send a status directly | H |
-| Templates | Let the user create a task on the radio (Job Tickets → Create Task → Send) | H |
-| Legacy format | TMS text starting `<JTS>`, tags such as `<T1><I1>` before the text | H (on-air capture, see below) |
-| Enhanced format | Assign/modify/cancel, user ID, priority, alert tone; R2.8.0+, all topologies. Layout is in the Motorola ADK (NDA), not published | – |
-| R7 | No public statement on job ticket support | – |
+| Settings | The radio needs the server's ID, which is the dispatcher ID here, and its UDP port, normally 4013. "Enhanced Job Ticket" switches to the newer format. | high |
+| Statuses | Up to 12. Keys 1 to 9 send one directly. | high |
+| Templates | Allow the user to create a ticket on the radio. | high |
+| Old format | A text message starting with `<JTS>`, with tags such as `<T1><I1>` before the text | high, recorded |
+| Enhanced format | From firmware R2.8.0. Adds changing, cancelling and priority. Described only in Motorola documents under a confidentiality agreement. | – |
+| R7 | No public statement on whether it supports job tickets | – |
 
-Capture of a radio-created ticket (OK-DMR discussion #16), decoded:
+One ticket created on a radio has been published. It starts with a data header of the
+manufacturer type (DPF 15): `1F 10 02 01 44 AF 93 00 40 E0`. Byte 1 is the
+manufacturer. Bytes 2 to 9 are already the first 8 bytes of the packet: a compressed
+UDP header followed by a text message reading
+`<JTS>\r\n<T1><I1>Template1 Oring`. The packet's checksum doesn't match, probably
+because the recording is incomplete.
 
-- Data header DPF 15 (proprietary): `1F 10 02 01 44 AF 93 00 40 E0` + CRC. Byte 0 =
-  SAP field 1, DPF 15; byte 1 = MFID 0x10 (Motorola),
-  bytes 2–9 are the first 8 octets of the packet itself.
-- Octets 0–4: compressed UDP/IP header (ID 0x0201, SAID 4, DAID 4, SPID 47, DPID 19).
-- Rest: a TMS PDU (length 0x0040, header E0, empty address, sequence 0x9B,
-  encoding 04 = UCS-2LE) with text `<JTS>\r\n<T1><I1>Template1 Oring`.
-- The packet CRC did not match with or without the prefix octets; the capture
-  probably omits bytes. dmr-edge accepts either.
+dmr-edge puts these packets together and logs them in full. Look for
+`job ticket data`, `data proprietary header` and `data to unmapped port identifier`.
 
-Implemented (0.1.38): the proprietary header is kept and prepended to the
-reassembled packet (it counts as one of the blocks to follow); job ticket
-packets (port 4013, or TMS text starting `<JTS>`), proprietary headers and
-unmapped port IDs are logged with the full packet so the enhanced format can be
-captured from a radio. Not implemented yet: sending tickets, status replies, UI.
+**What would help:** a log of the enhanced format. Set the job ticket server ID to
+the dispatcher ID and the port to 4013, switch on "Enhanced Job Ticket", and add a few
+statuses and a template. Then create and send a ticket from the radio.
 
-Sources: MOTOTRBO CPS help "Job Tickets"; DP4801e/DP4801 Ex user guide;
-Motorola R2.8.0 release notes; github.com/orgs/OK-DMR/discussions/16.
+*Sources: MOTOTRBO programming software help; user guide of the DP4801e; release notes
+for R2.8.0; OK-DMR discussion 16 on GitHub.*
 
-## 7. MMDVM_HS hat limits
+## 7. Limits of the MMDVM_HS hat
 
-- **Analog FM:** the ADF7021 is a 2FSK/4FSK data transceiver and the MMDVM_HS
-  firmware has no FM mode; only the full MMDVM repeater board (STM32 with audio
-  ADC/DAC) does FM. dmr-edge drives an analog radio through a USB sound card
-  instead (config `analog`).
-- **POCSAG:** supported by the hat firmware (mode 6, SetFreq carries the paging
-  frequency in bytes 10–13). dmr-edge switches the paging frequency per page:
-  idle → SetFreq → POCSAG data → back to DMR.
-- **Timeslot 1 in simplex:** stock MMDVM_HS firmware only receives timeslot 2 in
-  direct mode; the `-ts1` builds in `firmware/mmdvm_hs` receive timeslot 1 as well.
+- **No analog FM.** Its radio chip, the ADF7021, only handles digital modulation. Only
+  the larger MMDVM repeater boards do FM. dmr-edge connects an analog radio through a
+  sound card instead.
+- **POCSAG works.** For each page, dmr-edge switches the hat to the paging frequency,
+  sends, and returns to DMR.
+- **Timeslot 1 in direct mode** isn't received by the original firmware. The builds in
+  [firmware/mmdvm_hs](../firmware/mmdvm_hs/README.md) add it.

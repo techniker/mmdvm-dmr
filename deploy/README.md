@@ -1,73 +1,66 @@
-# dmr-hub deployment
+# Running a hub
 
-The hub runs as two containers:
+The hub runs as two containers: `hub` is the application, `caddy` in front of it takes
+care of HTTPS and certificates.
 
-| service | role | ports |
-|---|---|---|
-| `hub`   | `dmr-hub`: Homebrew server for the edge nodes, dispatch engine, REST/WebSocket API and web UI | `62031/udp` published (Homebrew), `8080/tcp` internal only |
-| `caddy` | TLS termination (Let's Encrypt), HTTP/2 + HTTP/3, WebSocket pass-through to `hub:8080` | `80/tcp`, `443/tcp`, `443/udp` |
+## What you need
 
-State lives in named volumes: `hub-data` (`/var/lib/dmr-hub`: database, recordings,
-config) and `caddy-data` (certificates). Back up `hub-data`.
+- A server with Docker and the compose plugin (x86_64 or arm64).
+- A domain name that points to it.
+- Open ports: 80 and 443 (TCP), 443 (UDP, for HTTP/3), and 62031 (UDP) for the
+  hotspots.
 
-## Requirements
+The hotspots' protocol isn't encrypted. If you can, put the server and the hotspots
+into a VPN such as WireGuard and don't open 62031 to the internet.
 
-- Docker Engine with the compose plugin (x86_64 or arm64 host).
-- A DNS name pointing at the host, and inbound `80/tcp`, `443/tcp+udp`, `62031/udp`.
-- `dist/dmr-vocoder-armhf` built before the image (see below).
+## Start
 
-## Build and start
+In the repository root:
 
 ```sh
-# from the repository root
-vocoder-helper/build.sh            # -> dist/dmr-vocoder-armhf
-
+vocoder-helper/build.sh        # builds dist/dmr-vocoder-armhf
 cd deploy
-cp .env.example .env               # set DMR_HUB_DOMAIN (and optionally the Homebrew port)
+cp .env.example .env           # enter your domain
 docker compose up -d --build
 docker compose logs -f hub
 ```
 
-Open `https://<DMR_HUB_DOMAIN>/`. On first start the UI asks for the initial admin
-account (`/api/setup`).
+Then open `https://<your domain>/` and create the admin account. Do this right away:
+until an account exists, anyone who opens the page can create it.
 
-Without a public DNS name (lab use), leave `DMR_HUB_DOMAIN=localhost`; Caddy then
-serves a certificate from its internal CA, which browsers will warn about.
+To try it without a domain, set `DMR_HUB_DOMAIN=localhost`. Caddy then makes its own
+certificate, and the browser warns about it.
 
-## Vocoder
+Next, set a Homebrew password in the hub's settings. On each hotspot, enter the
+server's address, port 62031 and that password under Uplink.
 
-Transcoding between AMBE+2 and PCM (browser audio) uses `dmr-vocoder`, a static
-32-bit ARM program. On x86_64 and arm64 hosts the hub starts it as
-`qemu-arm-static /usr/local/bin/dmr-vocoder` (user-mode emulation, no binfmt or
-privileges needed); one helper process runs per active audio stream. Under
-emulation one process encodes several thousand frames per second, so a single core
-serves dozens of simultaneous streams (a stream needs 50 frames/s).
+## Settings in `.env`
 
-## Configuration
-
-| variable | default | purpose |
+| Variable | Default | Meaning |
 |---|---|---|
-| `DMR_HUB_DOMAIN` | `localhost` | Public host name for HTTPS (Caddyfile) |
-| `DMR_HOMEBREW_PORT` | `62031` | Published UDP port for edge uplinks |
-| `DMR_HUB_VERSION` | `dev` | Version string baked into the binary |
-| `DMR_HUB_IMAGE` | `dmr-hub:latest` | Image tag (set to a registry path to pull instead of build) |
-| `TZ` | `Europe/Berlin` | Time zone of the hub container |
+| `DMR_HUB_DOMAIN` | `localhost` | domain name for HTTPS |
+| `DMR_HOMEBREW_PORT` | `62031` | UDP port for hotspots |
+| `DMR_HUB_VERSION` | `dev` | version shown in the interface |
+| `DMR_HUB_IMAGE` | `dmr-hub:latest` | name of the container image |
+| `TZ` | `Europe/Berlin` | time zone, used for scheduled announcements |
 
-The hub process itself gets `DMR_DATA_DIR`, `DMR_HTTP_LISTEN`, `DMR_HOMEBREW_LISTEN`
-and `DMR_VOCODER` from `docker-compose.yml`. Everything else (Homebrew password,
-peers, talkgroups) is configured in the web UI and stored in `hub-data`.
+Everything else is set in the web interface. To be told about certificate problems,
+enter your email address in the `Caddyfile`.
 
-Edge nodes point their uplink (`uplink.address`, `uplink.port`, `uplink.password`) at
-this host.
+If you use your own reverse proxy instead of Caddy, let it pass WebSockets through and
+set the `X-Real-IP` header, and enter its address in `DMR_TRUSTED_PROXIES` in
+`docker-compose.yml`. Failed logins are then counted per visitor.
 
-## Security notes
+## Audio
 
-- The `hub` container runs as an unprivileged user with a read-only root filesystem,
-  no capabilities and `no-new-privileges`.
-- Port 8080 is not published; only Caddy reaches it on the compose network.
-- For certificate expiry mails, set `email` in the global block of the `Caddyfile`.
+The vocoder is a 32-bit ARM program. On a PC server it runs under qemu, which is
+included and needs no setup. Up to 8 audio streams run at the same time; the
+`-vocoder-max` option of `dmr-hub` changes that.
 
-## Updating
+The container image contains the MD-380 vocoder firmware. Don't push it to a public
+registry; see the [licence section](../README.md#licence).
+
+## Update
 
 ```sh
 git pull
@@ -77,7 +70,15 @@ cd deploy && docker compose up -d --build
 
 ## Backup
 
+The volume `hub-data` holds the settings, accounts, database and recordings. Stop the
+hub while copying it, so that the database is complete:
+
 ```sh
+cd deploy
+docker compose stop hub
 docker run --rm -v dmr-hub_hub-data:/data -v "$PWD":/backup debian:trixie-slim \
   tar czf /backup/dmr-hub-$(date +%F).tar.gz -C /data .
+docker compose start hub
 ```
+
+The backup contains passwords for hotspots and MQTT, so keep it somewhere safe.

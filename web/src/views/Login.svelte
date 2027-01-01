@@ -32,6 +32,11 @@
     try {
       if (change) await api.post('/api/password', { password });
       else await api.post(setup ? '/api/setup' : '/api/login', { username: username.trim(), password });
+      const info = await api.get<{ user: unknown }>('/api/info');
+      if (!info.user) {
+        error = 'The password is correct, but the browser did not keep the session. Allow cookies for this address or delete its website data, then sign in again.';
+        return;
+      }
       password = confirm = '';
       navigate('/console', true);
       onDone();

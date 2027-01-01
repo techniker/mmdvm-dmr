@@ -84,8 +84,8 @@ type Server struct {
 
 	ann *announce.Service
 
-	loginMu   sync.Mutex
-	loginFail map[string][]time.Time
+	loginMu sync.Mutex // setup and first password
+	logins  loginLimit
 
 	sessionCheck time.Duration // how often open WebSockets recheck their session
 }
@@ -93,7 +93,7 @@ type Server struct {
 // New builds the handler tree.
 func New(e *engine.Engine, node Node, ui fs.FS, log *slog.Logger) *Server {
 	s := &Server{e: e, st: e.Store(), node: node, ui: ui, log: log, mux: http.NewServeMux(),
-		loginFail: map[string][]time.Time{}, sessionCheck: sessionCheck}
+		sessionCheck: sessionCheck}
 	s.routes()
 	return s
 }
@@ -139,15 +139,38 @@ func (s *Server) user(r *http.Request) *model.User {
 }
 
 func (s *Server) session(r *http.Request) *model.User {
-	ck, err := r.Cookie("sid")
-	if err != nil {
-		return nil
+	_, u := s.sessionID(r)
+	return u
+}
+
+// Names of the session cookie. With the __Host- prefix browsers accept it only
+// from this very host, so no other site of the domain can put one in front of
+// it. "sid" is the name used up to 0.1.44.
+const (
+	cookieSecure = "__Host-dmr-sid"
+	cookiePlain  = "dmr-sid"
+	cookieOld    = "sid"
+)
+
+// maxSessionCookies bounds how many cookies of a request are looked up.
+const maxSessionCookies = 10
+
+// sessionID finds the valid session among the cookies sent. A browser may send
+// several of one name, for example one of another application under the same
+// domain, and in any order.
+func (s *Server) sessionID(r *http.Request) (string, *model.User) {
+	tried := 0
+	for _, name := range []string{cookieSecure, cookiePlain, cookieOld} {
+		for _, ck := range r.CookiesNamed(name) {
+			if tried++; tried > maxSessionCookies {
+				return "", nil
+			}
+			if u, ok := s.st.Session(ck.Value); ok {
+				return ck.Value, &u
+			}
+		}
 	}
-	u, ok := s.st.Session(ck.Value)
-	if !ok {
-		return nil
-	}
-	return &u
+	return "", nil
 }
 
 // api wraps a handler with role checks and JSON encoding. role "" = anyone,
@@ -255,6 +278,27 @@ func (s *Server) routes() {
 	}))
 	m.HandleFunc("GET /api/calls/{id}/audio.wav", s.audioWAV)
 	m.HandleFunc("PUT /api/calls/{id}", s.api("dispatcher", s.updateCall))
+	m.HandleFunc("GET /api/calls/count", s.api("admin", func(w http.ResponseWriter, r *http.Request, u *model.User) (any, error) {
+		calls, recs, err := s.st.CallCounts()
+		return map[string]int{"calls": calls, "recordings": recs}, err
+	}))
+	m.HandleFunc("POST /api/calls/delete-all", s.api("admin", func(w http.ResponseWriter, r *http.Request, u *model.User) (any, error) {
+		var req struct {
+			Confirm   string `json:"confirm"`
+			KeepCalls *bool  `json:"keepCalls"`
+		}
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		if req.Confirm != "DELETE" || req.KeepCalls == nil {
+			return nil, errCode(400, `confirm must be "DELETE" and keepCalls must be set`)
+		}
+		n, err := s.e.DeleteAllCalls(*req.KeepCalls, u.Username)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]int{"deleted": n}, nil
+	}))
 	m.HandleFunc("POST /api/calls/delete", s.api("dispatcher", func(w http.ResponseWriter, r *http.Request, u *model.User) (any, error) {
 		var req struct {
 			IDs []string `json:"ids"`
@@ -570,8 +614,13 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request, _ *model.User) (an
 }
 
 func (s *Server) setCookie(w http.ResponseWriter, r *http.Request, sid string, maxAge int) {
-	http.SetCookie(w, &http.Cookie{Name: "sid", Value: sid, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode,
-		Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https", MaxAge: maxAge})
+	secure := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
+	name := cookiePlain
+	if secure {
+		name = cookieSecure
+	}
+	http.SetCookie(w, &http.Cookie{Name: name, Value: sid, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode,
+		Secure: secure, MaxAge: maxAge})
 }
 
 func (s *Server) setup(w http.ResponseWriter, r *http.Request, _ *model.User) (any, error) {
@@ -614,24 +663,16 @@ func (s *Server) firstPassword(w http.ResponseWriter, r *http.Request, _ *model.
 	if req.Password == "" {
 		return nil, errCode(400, "password required")
 	}
-	ck, err := r.Cookie("sid")
-	if err != nil {
-		return nil, err
+	sid, _ := s.sessionID(r)
+	if sid == "" {
+		return nil, errCode(401, "login required")
 	}
 	// Anyone else who signed in with the well-known password is signed out.
-	if err := s.st.SetFirstPassword(req.Password, ck.Value); err != nil {
+	if err := s.st.SetFirstPassword(req.Password, sid); err != nil {
 		return nil, err
 	}
 	s.st.Audit(u.Username, "first_password", u.Username, "")
 	return model.User{Username: u.Username, Role: u.Role}, nil
-}
-
-func clientIP(r *http.Request) string {
-	h := r.RemoteAddr
-	if i := strings.LastIndex(h, ":"); i > 0 {
-		h = h[:i]
-	}
-	return h
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *model.User) (any, error) {
@@ -639,18 +680,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *model.User) (a
 	if err := decode(r, &req); err != nil {
 		return nil, err
 	}
-	ip := clientIP(r)
-	s.loginMu.Lock()
-	recent := s.loginFail[ip][:0]
-	for _, t := range s.loginFail[ip] {
-		if time.Since(t) < 10*time.Minute {
-			recent = append(recent, t)
-		}
-	}
-	s.loginFail[ip] = recent
-	blocked := len(recent) >= 10
-	s.loginMu.Unlock()
-	if blocked {
+	// Counted before the password is checked, or parallel guesses would all
+	// pass; given back after a successful login.
+	giveBack, ok := s.logins.take(clientKey(r))
+	if !ok {
 		return nil, errCode(429, "too many failed logins, try again later")
 	}
 	sid, role, ok, err := s.st.Login(req.Username, req.Password, 30*24*time.Hour)
@@ -658,18 +691,20 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, _ *model.User) (a
 		return nil, err
 	}
 	if !ok {
-		s.loginMu.Lock()
-		s.loginFail[ip] = append(s.loginFail[ip], time.Now())
-		s.loginMu.Unlock()
 		return nil, errCode(401, "invalid username or password")
 	}
+	giveBack()
 	s.setCookie(w, r, sid, 30*24*3600)
 	return model.User{Username: req.Username, Role: role}, nil
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request, _ *model.User) (any, error) {
-	if ck, err := r.Cookie("sid"); err == nil {
-		s.st.DeleteSession(ck.Value)
+	for range maxSessionCookies { // every session this browser holds, or an older one would take over
+		sid, _ := s.sessionID(r)
+		if sid == "" {
+			break
+		}
+		s.st.DeleteSession(sid)
 	}
 	s.setCookie(w, r, "", -1)
 	return nil, nil
@@ -811,10 +846,7 @@ func (s *Server) putUser(w http.ResponseWriter, r *http.Request, u *model.User) 
 		return nil, errors.New("you cannot remove your own admin role")
 	}
 	// A new password signs that user out; the caller's own session stays.
-	keep := ""
-	if ck, err := r.Cookie("sid"); err == nil {
-		keep = ck.Value
-	}
+	keep, _ := s.sessionID(r)
 	if err := s.st.PutUserKeep(req.Username, req.Password, req.Role, keep); err != nil {
 		return nil, err
 	}

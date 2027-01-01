@@ -36,6 +36,7 @@ func main() {
 	plainOnly := flag.Bool("insecure-http", false, "serve plain HTTP only on -http (development)")
 	defaultLogin := flag.Bool("default-login", app.Env("DMR_DEFAULT_LOGIN", "0") == "1",
 		"create the factory login admin/admin when no account exists (must be changed at first login)")
+	proxies := flag.String("trusted-proxies", app.Env("DMR_TRUSTED_PROXIES", ""), "addresses or networks of reverse proxies that set X-Real-IP, comma-separated")
 	debug := flag.Bool("debug", false, "debug logging")
 	showVersion := flag.Bool("version", false, "print version")
 	flag.Parse()
@@ -44,6 +45,10 @@ func main() {
 		return
 	}
 	web.Version = version
+	if err := web.SetTrustedProxies(*proxies); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 	ring := sysutil.NewRing(2000)
 	log := sysutil.NewLogger(ring, *debug)
 	log.Info("dmr-edge starting", "version", version, "data", *dataDir)

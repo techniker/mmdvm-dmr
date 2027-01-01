@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -154,6 +155,9 @@ func ParseRPTC(b []byte) (uint32, PeerConfig, error) {
 	c.ColorCode = uint8(n)
 	fmt.Sscan(field(30, 8), &c.Latitude)
 	fmt.Sscan(field(38, 9), &c.Longitude)
+	if !(math.Abs(c.Latitude) <= 90 && math.Abs(c.Longitude) <= 180) { // also NaN
+		c.Latitude, c.Longitude = 0, 0
+	}
 	fmt.Sscan(field(47, 3), &c.Height)
 	c.Location = field(50, 20)
 	c.Description = field(70, 19)

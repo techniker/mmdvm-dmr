@@ -188,7 +188,7 @@ const edge: Section[] = [
     custom: 'wifi',
     fields: [
       { key: 'apSsid', label: 'Access point name', type: 'text' },
-      { key: 'apPsk', label: 'Access point password', type: 'password', hint: 'At least 8 characters.' },
+      { key: 'apPsk', label: 'Access point password', type: 'password', hint: 'At least 8 characters. Empty: a random one, shown on the display.' },
       { key: 'fallbackSec', label: 'Open access point after', type: 'number', unit: 's' },
       { key: 'country', label: 'Regulatory country', type: 'text', hint: 'Two letters, e.g. DE.' },
     ],

@@ -85,7 +85,7 @@
           }
         },
         "apSsid": { "type": "string", "minLength": 1, "maxLength": 32 },
-        "apPsk": { "type": "string", "description": "Setup AP passphrase; empty = device-specific default", "anyOf": [ { "maxLength": 0 }, { "minLength": 8, "maxLength": 63 } ] },
+        "apPsk": { "type": "string", "description": "Setup AP passphrase; empty = random key, shown on the display", "anyOf": [ { "maxLength": 0 }, { "minLength": 8, "maxLength": 63 } ] },
         "fallbackSec": { "type": "integer", "minimum": 5, "maximum": 3600 }
       }
     },

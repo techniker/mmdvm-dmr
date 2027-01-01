@@ -164,7 +164,7 @@ func (s *Service) Upload(name string, wav []byte) (File, error) {
 	if len(pcm) < audio.Rate/4 {
 		return File{}, errors.New("audio shorter than 0.25 s")
 	}
-	if len(pcm) > audio.Rate*600 {
+	if len(pcm) > audio.Rate*audio.MaxSeconds {
 		return File{}, errors.New("audio longer than 10 minutes")
 	}
 	frames, err := s.e.EncodePCM(pcm)
