@@ -40,7 +40,8 @@ certificate, and the browser warns about it.
 
 The hotspot gets a password of its own, appears in the hub's list and connects. It
 needs its own DMR ID for that. To lock a hotspot out again, delete it from the list and
-save; it is disconnected within seconds.
+save; it is disconnected within seconds. Do the same before you pair a hotspot again, for
+example after writing a new SD card.
 
 Pairing runs over HTTPS and needs a valid certificate, so it doesn't work with
 `localhost`. The connection afterwards is the unencrypted Homebrew protocol. If your

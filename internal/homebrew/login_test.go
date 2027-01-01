@@ -2,8 +2,10 @@ package homebrew
 
 import (
 	"context"
+	"crypto/sha256"
 	"log/slog"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -55,5 +57,59 @@ func TestRPTCRejectsNaN(t *testing.T) {
 	copy(b[8+30:], "NaN     ")
 	if _, c, err := ParseRPTC(b); err != nil || c.Latitude != 0 {
 		t.Fatalf("%v %v", c.Latitude, err)
+	}
+}
+
+// A removed hotspot is logged out even if it never pings, and cannot come back
+// by sending its configuration again.
+func TestRemovedPeerIsLoggedOut(t *testing.T) {
+	var removed atomic.Bool
+	srv, err := Listen("127.0.0.1:0", func(uint32) (string, bool) { return "secret", !removed.Load() }, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go srv.Run(ctx)
+	c, err := net.Dial("udp", srv.conn.LocalAddr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ask := func(pkt []byte) string {
+		reply := make([]byte, 100)
+		_, _ = c.Write(pkt)
+		_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+		n, err := c.Read(reply)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(reply[:n])
+	}
+	id := "\x00\x00\x03\xe9"
+	config := PeerConfig{Callsign: "DL1ABC"}.MarshalRPTC(1001)
+	login := func() {
+		salt := ask([]byte("RPTL" + id))[6:]
+		sum := sha256.Sum256([]byte(salt + "secret"))
+		if r := ask(append([]byte("RPTK"+id), sum[:]...)); r[:6] != "RPTACK" {
+			t.Fatalf("login: %q", r)
+		}
+	}
+	login()
+	if r := ask(config); r[:6] != "RPTACK" || !srv.Peers()[0].Online {
+		t.Fatalf("config: %q", r)
+	}
+	removed.Store(true)
+	for i := 0; i < 80 && srv.Peers()[0].Online; i++ {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if srv.Peers()[0].Online {
+		t.Error("still online without pings")
+	}
+	removed.Store(false)
+	login()
+	removed.Store(true)
+	if r := ask(config); r[:6] != "MSTNAK" || srv.Peers()[0].Online {
+		t.Errorf("came back with its configuration: %q", r)
 	}
 }

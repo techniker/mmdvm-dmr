@@ -52,8 +52,8 @@ The hotspot sends it to the hub:
   `{"name":"My hub","address":"10.8.0.1","port":62031,"password":"..."}`. `address` is missing if the hotspot should
   use the one it sent the request to. 403 = wrong or expired code, 429 = too many attempts.
 
-The hub adds the hotspot to `homebrew.peers` with the new password. If its ID is already listed, the old password
-stops working.
+The hub adds the hotspot to `homebrew.peers` with the new password. An ID that already has a password there gives 400:
+delete it from the list first. The code stays valid in that case.
 
 ## Public dashboard
 

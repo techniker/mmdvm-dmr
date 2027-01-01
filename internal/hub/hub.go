@@ -515,8 +515,9 @@ func (n *Node) SetTalkgroups(t []model.Talkgroup) error {
 	return err
 }
 
-// AddHotspot puts a paired hotspot on the list with a new password. A hotspot
-// that is already listed keeps its name; its old password stops working.
+// AddHotspot puts a paired hotspot on the list with a new password. An ID that
+// already has a password is refused, or whoever holds a code could take over
+// the place of another hotspot.
 func (n *Node) AddHotspot(id uint32, callsign string) (pair.Reply, pair.Paired, error) {
 	var rep pair.Reply
 	if id == 0 {
@@ -547,7 +548,12 @@ func (n *Node) AddHotspot(id uint32, callsign string) (pair.Reply, pair.Paired, 
 	for _, p := range hb.Peers {
 		if p.ID != id {
 			peers = append(peers, p)
-		} else if p.Name != "" {
+			continue
+		}
+		if p.Password != "" {
+			return rep, pair.Paired{}, fmt.Errorf("DMR ID %d is already paired; to pair it again, delete it from the list of the hub first", id)
+		}
+		if p.Name != "" {
 			peer.Name = p.Name
 		}
 	}

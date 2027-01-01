@@ -98,6 +98,9 @@ func TestPairWithHub(t *testing.T) {
 	if _, _, err := n.PairWithHub(ctx, srv.URL, pairing); err == nil {
 		t.Error("code used twice")
 	}
+	if _, _, err := h.AddHotspot(2620001, "OTHER"); err == nil {
+		t.Error("the ID of a paired hotspot was taken over")
+	}
 	if _, _, err := h.PutConfig([]byte(`{"homebrew":{"peers":[]}}`)); err != nil {
 		t.Fatal(err)
 	}

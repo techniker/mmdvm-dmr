@@ -161,6 +161,9 @@ func (s *Server) reaper(ctx context.Context) {
 		case <-t.C:
 			s.mu.Lock()
 			for _, p := range s.peers {
+				if p.stage >= 2 && !s.stillAllowed(p) { // does not wait for a ping
+					continue
+				}
 				if p.info.Online && time.Since(p.info.LastPing) > 60*time.Second {
 					p.info.Online = false
 					p.stage = 0
@@ -171,6 +174,21 @@ func (s *Server) reaper(ctx context.Context) {
 			s.mu.Unlock()
 		}
 	}
+}
+
+// stillAllowed logs a peer out if it was removed or its password changed since
+// its login. s.mu is held.
+func (s *Server) stillAllowed(p *peer) bool {
+	if pw, ok := s.auth(p.info.ID); ok && pw == p.pw {
+		return true
+	}
+	s.log.Info("peer has to log in again", "id", p.info.ID)
+	p.stage = 0
+	if p.info.Online {
+		p.info.Online = false
+		s.emit(p, false)
+	}
+	return false
 }
 
 func (s *Server) reply(addr *net.UDPAddr, parts ...[]byte) {
@@ -252,7 +270,7 @@ func (s *Server) handle(pkt []byte, addr *net.UDPAddr) {
 	case bytes.HasPrefix(pkt, []byte("RPTC")) && len(pkt) >= 302:
 		id, raw, _ := idOf(4)
 		pe := s.peers[id]
-		if pe == nil || pe.stage < 2 || !sameAddr(pe.addr, addr) {
+		if pe == nil || pe.stage < 2 || !sameAddr(pe.addr, addr) || !s.stillAllowed(pe) {
 			s.reply(addr, []byte("MSTNAK"), raw)
 			return
 		}
@@ -284,11 +302,7 @@ func (s *Server) handle(pkt []byte, addr *net.UDPAddr) {
 			s.reply(addr, []byte("MSTNAK"), raw)
 			return
 		}
-		if pw, ok := s.auth(id); !ok || pw != pe.pw { // removed, or password changed
-			s.log.Info("peer has to log in again", "id", id)
-			pe.stage = 0
-			pe.info.Online = false
-			s.emit(pe, false)
+		if !s.stillAllowed(pe) {
 			s.reply(addr, []byte("MSTNAK"), raw)
 			return
 		}
