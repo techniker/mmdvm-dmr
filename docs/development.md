@@ -41,6 +41,7 @@ radios.
 | `internal/vocoder`, `internal/audio` | vocoder processes, WAV and resampling |
 | `internal/announce`, `internal/tts` | announcements, schedules and speech |
 | `internal/mqtt` | MQTT connection |
+| `internal/pair` | pairing a hotspot with a hub: codes, request and answer |
 | `internal/store`, `internal/model` | SQLite storage and the shared data types |
 | `internal/web` | HTTP and WebSocket API |
 | `internal/netmgr`, `internal/oled`, `internal/sysutil`, `internal/app` | Wi-Fi control, display and system helpers |

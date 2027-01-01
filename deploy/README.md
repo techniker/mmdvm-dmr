@@ -25,14 +25,31 @@ docker compose up -d --build
 docker compose logs -f hub
 ```
 
-Then open `https://<your domain>/` and create the admin account. Do this right away:
-until an account exists, anyone who opens the page can create it.
+At its first start the hub writes a setup code to the log. Open
+`https://<your domain>/` and create the admin account with that code; without it nobody
+can. The code changes with every restart until the account exists, so use the last one.
 
 To try it without a domain, set `DMR_HUB_DOMAIN=localhost`. Caddy then makes its own
 certificate, and the browser warns about it.
 
-Next, set a Homebrew password in the hub's settings. On each hotspot, enter the
-server's address, port 62031 and that password under Uplink.
+## Connect hotspots
+
+1. On the hub, open Settings, Homebrew master, and choose **Pair a hotspot**. The code
+   it shows works once, for ten minutes.
+2. On the hotspot, open Settings, Hub uplink, and enter your domain and the code.
+
+The hotspot gets a password of its own, appears in the hub's list and connects. It
+needs its own DMR ID for that. To lock a hotspot out again, delete it from the list and
+save; it is disconnected within seconds.
+
+Pairing runs over HTTPS and needs a valid certificate, so it doesn't work with
+`localhost`. The connection afterwards is the unencrypted Homebrew protocol. If your
+hotspots reach the hub through a VPN, or you changed `DMR_HOMEBREW_PORT`, enter that
+address and port in "Address for hotspots" before pairing.
+
+You can also do it by hand, for example for Pi-Star or WPSD: set a default password on
+the hub, or add the hotspot with its own one, and enter the server's address, port
+62031 and the password on the hotspot.
 
 ## Settings in `.env`
 

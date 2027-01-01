@@ -80,6 +80,9 @@ func main() {
 		os.Exit(1)
 	}
 	h := web.New(eng, node, webui.FS(), log)
+	if code := h.SetupCode(); code != "" {
+		log.Warn("no account yet: open the web interface and create one with this setup code", "code", code)
+	}
 	ann := announce.New(eng, tts.Default(), *dataDir, node.AnnounceConfig, node.Callsign, log)
 	h.SetAnnouncer(ann)
 	go ann.Run(ctx)

@@ -1,6 +1,8 @@
 <script lang="ts">
   import Icon from '../../components/Icon.svelte';
   import ConfigField from '../../components/ConfigField.svelte';
+  import PairHotspot from '../../components/PairHotspot.svelte';
+  import PairHub from '../../components/PairHub.svelte';
   import { api } from '../../lib/api';
   import { app, toast } from '../../lib/state.svelte';
   import { sectionsFor, type Field } from '../../lib/configSchema';
@@ -51,7 +53,37 @@
   function outgoing(c: Cfg): Cfg {
     const { announce: _a, ...rest } = c;
     const { talkgroups: _t, ...dispatch } = rest.dispatch ?? {};
-    return { ...rest, dispatch };
+    const out: Cfg = { ...rest, dispatch };
+    // The hotspot list changes when one is paired: sent only if edited here.
+    if (rest.homebrew && JSON.stringify(rest.homebrew.peers) === JSON.stringify((JSON.parse(original) as Cfg).homebrew?.peers)) {
+      const { peers: _p, ...homebrew } = rest.homebrew;
+      out.homebrew = homebrew;
+    }
+    return out;
+  }
+
+  // Takes a hotspot that was just paired into the form and keeps other edits.
+  async function hotspotPaired(id: number) {
+    try {
+      const fresh = (await api.get<Cfg>('/api/config')).homebrew.peers as ReturnType<typeof peersList>;
+      const peer = fresh.find((p) => p.id === id);
+      if (!cfg || !peer) return;
+      const list = peersList();
+      const i = list.findIndex((p) => p.id === id);
+      if (i >= 0) list[i] = { ...peer };
+      else list.push({ ...peer });
+      const o = JSON.parse(original) as Cfg;
+      o.homebrew.peers = fresh;
+      original = JSON.stringify(o);
+    } catch (e) {
+      toast(`Reload the page to see the new hotspot: ${(e as Error).message}`, 'warn');
+    }
+  }
+
+  function hubPaired(uplink: Record<string, unknown>) {
+    if (!cfg) return;
+    cfg.uplink = { ...uplink };
+    original = JSON.stringify({ ...(JSON.parse(original) as Cfg), uplink });
   }
 
   async function save() {
@@ -648,9 +680,12 @@
                 <button class="small" onclick={() => paging().pagers.push({ name: '', ric: 0, kind: 'alpha', function: 3, frequency: 0 })}><Icon name="plus" size={18} /> Add pager</button>
               </div>
             </div>
+          {:else if s.custom === 'uplink'}
+            <div class="sub"><PairHub onPaired={hubPaired} /></div>
           {:else if s.custom === 'peers'}
             <div class="sub">
               <h3>Allowed hotspots</h3>
+              <PairHotspot onPaired={hotspotPaired} />
               <table class="grid">
                 <thead><tr><th>DMR ID</th><th>Name</th><th>Password</th><th></th></tr></thead>
                 <tbody>
@@ -665,7 +700,7 @@
                 </tbody>
               </table>
               <div class="row">
-                <button class="small" onclick={() => peersList().push({ id: 0, name: '', password: '' })}><Icon name="plus" size={18} /> Add hotspot</button>
+                <button class="small" onclick={() => peersList().push({ id: 0, name: '', password: '' })}><Icon name="plus" size={18} /> Add by hand</button>
               </div>
             </div>
           {/if}

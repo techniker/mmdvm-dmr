@@ -22,6 +22,7 @@ export interface Info {
   name: string;
   version: string;
   setupRequired: boolean;
+  setupCode?: boolean; // the first account needs the code from the log
   publicDashboard: boolean;
   features: Features;
   user: User | null;

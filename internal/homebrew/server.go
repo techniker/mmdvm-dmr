@@ -32,7 +32,8 @@ type PeerInfo struct {
 type peer struct {
 	info  PeerInfo
 	addr  *net.UDPAddr
-	stage int // 2 authed, 3 configured
+	stage int    // 2 authed, 3 configured
+	pw    string // password of the login
 }
 
 // ServerEvent notifies about peer state changes.
@@ -244,6 +245,7 @@ func (s *Server) handle(pkt []byte, addr *net.UDPAddr) {
 			s.emit(pe, false)
 		}
 		pe.addr = addr
+		pe.pw = pw
 		pe.info.Addr = addr.String()
 		pe.stage = 2
 		s.reply(addr, []byte("RPTACK"), raw)
@@ -279,6 +281,14 @@ func (s *Server) handle(pkt []byte, addr *net.UDPAddr) {
 		}
 		pe := s.peers[id]
 		if pe == nil || pe.stage != 3 || !sameAddr(pe.addr, addr) {
+			s.reply(addr, []byte("MSTNAK"), raw)
+			return
+		}
+		if pw, ok := s.auth(id); !ok || pw != pe.pw { // removed, or password changed
+			s.log.Info("peer has to log in again", "id", id)
+			pe.stage = 0
+			pe.info.Online = false
+			s.emit(pe, false)
 			s.reply(addr, []byte("MSTNAK"), raw)
 			return
 		}

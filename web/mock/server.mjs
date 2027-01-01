@@ -4,7 +4,7 @@
 //
 //   node mock/server.mjs                 edge mode on :8787
 //   MOCK_MODE=hub node mock/server.mjs   hub mode
-//   MOCK_SETUP=1                         start without users (first-run setup)
+//   MOCK_SETUP=1                         start without users (first-run setup; code MOCK-CODE on the hub)
 //   MOCK_PUBLIC=0                        public dashboard off
 //   MOCK_EMERGENCY_SEC=90                seconds between simulated emergencies (0 = off)
 //
@@ -20,7 +20,7 @@ import { WebSocketServer } from 'ws';
 const PORT = Number(process.env.PORT ?? 8787);
 const MODE = process.env.MOCK_MODE === 'hub' ? 'hub' : 'edge';
 const EMERGENCY_SEC = Number(process.env.MOCK_EMERGENCY_SEC ?? 90);
-const VERSION = '0.1.43';
+const VERSION = '0.1.47';
 const DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist');
 
 const now = () => Date.now();
@@ -281,7 +281,7 @@ let config =
       }
     : {
         node: { name: 'Demo dispatch hub', dispatcherId: DISPATCHER_ID },
-        homebrew: { listen: ':62031', password: 'passw0rd', peers: [...peers.values()].map((p) => ({ id: p.id, password: '', name: p.callsign })) },
+        homebrew: { listen: ':62031', password: 'passw0rd', publicAddress: '', peers: [...peers.values()].map((p) => ({ id: p.id, password: '', name: p.callsign })) },
         dispatch: { hangTimeMs: 3000, pttTimeoutSec: 120, homeTalkgroup: 0, homeReturnSec: 15, talkgroups: [9, 100, 110, 200], privacyKeys: [] },
         web: { publicDashboard: process.env.MOCK_PUBLIC !== '0' },
         mqtt: { enabled: false, broker: '', username: '', password: '', topic: 'dmr', tlsInsecure: false },
@@ -793,6 +793,7 @@ route('GET', '/api/info', null, (req, res, { user }) =>
     name: config.node.name,
     version: VERSION,
     setupRequired: users.size === 0,
+    setupCode: MODE === 'hub' && users.size === 0,
     publicDashboard: !!config.web.publicDashboard,
     features: MODE === 'edge' ? { vocoder: true, wifi: true, rf: true, pocsag: true, peers: false, uplink: true } : { vocoder: true, wifi: false, rf: false, peers: true, uplink: false },
     user,
@@ -803,6 +804,7 @@ route('GET', '/api/mqtt', 'admin', (req, res) => send(res, 200, { enabled: confi
 route('POST', '/api/setup', null, async (req, res) => {
   if (users.size) return err(res, 409, 'setup already done');
   const b = await readBody(req);
+  if (MODE === 'hub' && b?.code !== 'MOCK-CODE') return err(res, 403, 'wrong setup code; the current one is in the log of the hub');
   if (!b?.username || !b?.password) return err(res, 400, 'username and password required');
   users.set(b.username, { username: b.username, role: 'admin', password: b.password });
   log('INFO', `setup: created admin ${b.username}`);
@@ -975,6 +977,29 @@ route('PUT', '/api/talkgroups', 'admin', async (req, res) => {
 });
 
 route('GET', '/api/peers', 'viewer', (req, res) => (MODE === 'hub' ? send(res, 200, [...peers.values()]) : err(res, 404, 'not available on edge')));
+
+// Pairing. On the hub a pretend hotspot uses the code after eight seconds; the
+// hotspot accepts every code except ones that start with X.
+let pairing = {};
+route('GET', '/api/pairing', 'admin', (req, res) => send(res, 200, pairing));
+route('DELETE', '/api/pairing', 'admin', (req, res) => { pairing = {}; send(res, 200, { ok: true }); });
+route('POST', '/api/pairing', 'admin', (req, res) => {
+  const offer = { code: 'K7QM-4XPD', expires: iso(now() + 600e3) };
+  pairing = offer;
+  setTimeout(() => {
+    if (pairing !== offer) return;
+    config.homebrew.peers = [...config.homebrew.peers.filter((p) => p.id !== 1099), { id: 1099, name: 'DEMO99', password: 'ABCDEFGHJKLMNPQRSTUVWXYZ' }];
+    pairing = { paired: { id: 1099, name: 'DEMO99' } };
+  }, 8000);
+  send(res, 200, offer);
+});
+route('POST', '/api/uplink/pair', 'admin', async (req, res) => {
+  const b = await readBody(req);
+  if (MODE !== 'edge') return err(res, 404, 'not available on hub');
+  if (!b?.code || /^x/i.test(b.code)) return err(res, 400, 'the hub refused: the code is wrong or has expired');
+  config.uplink = { ...config.uplink, enabled: true, address: b.address, port: 62031, password: 'ABCDEFGHJKLMNPQRSTUVWXYZ' };
+  send(res, 200, { hub: 'Demo dispatch hub', uplink: config.uplink });
+});
 
 route('GET', '/api/config', 'admin', (req, res) => send(res, 200, config));
 route('PUT', '/api/config', 'admin', async (req, res) => {

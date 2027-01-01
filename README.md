@@ -52,8 +52,8 @@ Build the web interface as above, then run in the repository root:
 go run ./cmd/dmr-hub -data /tmp/hub -http 127.0.0.1:8080
 ```
 
-Open http://127.0.0.1:8080, create the admin account, and set a Homebrew password
-and a dispatcher ID in Settings. Then start the hotspot in a second terminal:
+Open http://127.0.0.1:8080 and create the admin account with the setup code from the
+first terminal. Then set a Homebrew password and a dispatcher ID in Settings. Then start the hotspot in a second terminal:
 
 ```sh
 go run ./cmd/dmr-fakespot -hub 127.0.0.1:62031 -password <password> -dispatcher <id>
@@ -221,12 +221,16 @@ cp .env.example .env      # enter your domain
 docker compose up -d --build
 ```
 
-Open the hub right away and create the admin account: until you do, anyone who finds
-the page can. [deploy/README.md](deploy/README.md) covers the rest.
+Open the hub in a browser and create the admin account. You need the setup code that
+the hub writes to its log: `docker compose logs hub | grep "setup code"`.
 
-Point your hotspots at port 62031 with the Homebrew password from the hub's
-settings. The Homebrew protocol isn't encrypted, so run it through a VPN such as
-WireGuard.
+To connect a hotspot, choose Pair a hotspot in the hub's settings. Then enter the
+hub's address and the code it shows in the hotspot's settings, under Hub uplink.
+Hotspots with other software, such as Pi-Star, connect to port 62031 with the
+Homebrew password from the hub's settings.
+
+The Homebrew protocol isn't encrypted, so run it through a VPN such as WireGuard.
+[deploy/README.md](deploy/README.md) explains this and the rest.
 
 ## Troubleshooting
 

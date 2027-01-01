@@ -52,6 +52,11 @@ everything else stays locked until the password is changed. You can set up a hot
 without a second device, and the well-known password never gives access to the
 transmitter.
 
+**Connecting a hotspot to a hub takes a code.** The hub shows it, the hotspot sends it over
+HTTPS and gets its own random password. Hotspots cannot ask for access by themselves, so
+strangers cannot fill a list with requests. The first account of a hub needs a code from
+its log, which only its operator can read.
+
 **Routing on the hub.** Group calls go to all other hotspots, unless bridging is switched
 off. Private calls go to the
 hotspot that last heard the radio. The channel "All hotspots" transmits everywhere.

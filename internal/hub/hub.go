@@ -9,10 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"sixtopia.net/mmdvm-dmr/internal/announce"
 	"sixtopia.net/mmdvm-dmr/internal/dmr"
@@ -20,6 +23,7 @@ import (
 	"sixtopia.net/mmdvm-dmr/internal/homebrew"
 	"sixtopia.net/mmdvm-dmr/internal/model"
 	"sixtopia.net/mmdvm-dmr/internal/mqtt"
+	"sixtopia.net/mmdvm-dmr/internal/pair"
 	"sixtopia.net/mmdvm-dmr/internal/sysutil"
 )
 
@@ -36,9 +40,12 @@ type Config struct {
 		DispatcherID uint32 `json:"dispatcherId"`
 	} `json:"node"`
 	Homebrew struct {
-		Listen   string    `json:"listen"`
-		Password string    `json:"password"`
-		Peers    []PeerCfg `json:"peers"`
+		Listen   string `json:"listen"`
+		Password string `json:"password"`
+		// PublicAddress is what paired hotspots connect to, "host" or
+		// "host:port"; empty = the address they used for pairing.
+		PublicAddress string    `json:"publicAddress"`
+		Peers         []PeerCfg `json:"peers"`
 	} `json:"homebrew"`
 	Dispatch struct {
 		HangTimeMs       int  `json:"hangTimeMs"`
@@ -115,6 +122,8 @@ type Node struct {
 	eng                       *engine.Engine
 	srv                       *homebrew.Server
 	restart                   func()
+
+	saveMu sync.Mutex // held while the config is changed
 
 	mu    sync.Mutex
 	cfg   Config
@@ -430,6 +439,12 @@ func (n *Node) GetConfig() any {
 }
 
 func (n *Node) PutConfig(raw json.RawMessage) (any, bool, error) {
+	n.saveMu.Lock()
+	defer n.saveMu.Unlock()
+	return n.putConfig(raw)
+}
+
+func (n *Node) putConfig(raw json.RawMessage) (any, bool, error) {
 	n.mu.Lock()
 	prev := n.cfg
 	prevListen := prev.Homebrew.Listen
@@ -440,6 +455,11 @@ func (n *Node) PutConfig(raw json.RawMessage) (any, bool, error) {
 	}
 	if next.Node.DispatcherID > 0xFFFFFF {
 		return nil, false, errors.New("node.dispatcherId must be a 24-bit DMR ID")
+	}
+	if a := next.Homebrew.PublicAddress; a != "" {
+		if _, _, err := pair.SplitAddress(a); err != nil {
+			return nil, false, fmt.Errorf("homebrew.publicAddress: %w", err)
+		}
 	}
 	if err := next.MQTT.Validate(); err != nil {
 		return nil, false, err
@@ -484,13 +504,74 @@ func (n *Node) Talkgroups() []model.Talkgroup {
 }
 
 func (n *Node) SetTalkgroups(t []model.Talkgroup) error {
+	n.saveMu.Lock()
+	defer n.saveMu.Unlock()
 	n.mu.Lock()
 	next := n.cfg
 	n.mu.Unlock()
 	next.Dispatch.Talkgroups = t
 	b, _ := json.Marshal(next)
-	_, _, err := n.PutConfig(b)
+	_, _, err := n.putConfig(b)
 	return err
+}
+
+// AddHotspot puts a paired hotspot on the list with a new password. A hotspot
+// that is already listed keeps its name; its old password stops working.
+func (n *Node) AddHotspot(id uint32, callsign string) (pair.Reply, pair.Paired, error) {
+	var rep pair.Reply
+	if id == 0 {
+		return rep, pair.Paired{}, errors.New("the hotspot has no DMR ID")
+	}
+	n.saveMu.Lock()
+	defer n.saveMu.Unlock()
+	n.mu.Lock()
+	hb := n.cfg.Homebrew
+	name := n.cfg.Node.Name
+	n.mu.Unlock()
+
+	rep = pair.Reply{Name: name, Password: pair.NewPassword()}
+	if hb.PublicAddress != "" {
+		rep.Address, rep.Port, _ = pair.SplitAddress(hb.PublicAddress)
+	}
+	if rep.Port == 0 {
+		_, p, err := net.SplitHostPort(hb.Listen)
+		if err != nil {
+			return rep, pair.Paired{}, fmt.Errorf("homebrew.listen: %w", err)
+		}
+		if rep.Port, err = strconv.Atoi(p); err != nil {
+			return rep, pair.Paired{}, fmt.Errorf("homebrew.listen: %w", err)
+		}
+	}
+	peer := PeerCfg{ID: id, Password: rep.Password, Name: cleanName(callsign)}
+	peers := []PeerCfg{}
+	for _, p := range hb.Peers {
+		if p.ID != id {
+			peers = append(peers, p)
+		} else if p.Name != "" {
+			peer.Name = p.Name
+		}
+	}
+	peers = append(peers, peer)
+	b, _ := json.Marshal(map[string]any{"homebrew": map[string]any{"peers": peers}})
+	if _, _, err := n.putConfig(b); err != nil {
+		return rep, pair.Paired{}, err
+	}
+	n.log.Info("hotspot paired", "id", id, "name", peer.Name)
+	return rep, pair.Paired{ID: id, Name: peer.Name}, nil
+}
+
+// cleanName makes the callsign a hotspot sent safe to store and show.
+func cleanName(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return -1
+		}
+		return r
+	}, s)
+	if r := []rune(s); len(r) > 32 {
+		s = string(r[:32])
+	}
+	return strings.TrimSpace(s)
 }
 
 func (n *Node) System() map[string]any {

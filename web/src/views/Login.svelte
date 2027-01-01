@@ -8,11 +8,13 @@
   let username = $state('');
   let password = $state('');
   let confirm = $state('');
+  let code = $state('');
   let error = $state('');
   let busy = $state(false);
 
   const setup = $derived(mode === 'setup');
   const change = $derived(mode === 'password');
+  const needCode = $derived(setup && !!app.info?.setupCode);
   const fresh = $derived(setup || change); // a new password is being chosen
 
   async function submit(ev: SubmitEvent) {
@@ -31,7 +33,7 @@
     busy = true;
     try {
       if (change) await api.post('/api/password', { password });
-      else await api.post(setup ? '/api/setup' : '/api/login', { username: username.trim(), password });
+      else await api.post(setup ? '/api/setup' : '/api/login', { username: username.trim(), password, ...(needCode ? { code: code.trim() } : {}) });
       const info = await api.get<{ user: unknown }>('/api/info');
       if (!info.user) {
         error = 'The password is correct, but the browser did not keep the session. Allow cookies for this address or delete its website data, then sign in again.';
@@ -67,6 +69,13 @@
         Sign in to dispatch, listen and manage this {app.info?.mode === 'hub' ? 'hub' : 'hotspot'}.
       {/if}
     </p>
+    {#if needCode}
+      <label class="field">
+        <span>Setup code</span>
+        <input bind:value={code} required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX" maxlength="12" />
+        <small class="muted">The hub writes it to its log when it starts.</small>
+      </label>
+    {/if}
     {#if !change}
       <label class="field">
         <span>Username</span>
@@ -84,7 +93,7 @@
       </label>
     {/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
-    <button class="primary big" type="submit" disabled={busy || (!change && !username) || !password}>
+    <button class="primary big" type="submit" disabled={busy || (!change && !username) || !password || (needCode && !code)}>
       {busy ? 'Please wait' : change ? 'Save password' : setup ? 'Create account and sign in' : 'Sign in'}
     </button>
     {#if mode === 'login' && app.info?.publicDashboard}

@@ -18,7 +18,7 @@ The API may still change between versions.
 
 | role | may |
 |---|---|
-| (anonymous) | `/api/info`, `/api/login`, `/api/setup` (only while no user exists), `/api/public/*` **only if** `publicDashboard` is enabled |
+| (anonymous) | `/api/info`, `/api/login`, `/api/setup` (only while no user exists), `/api/pair` (hub, needs a pairing code), `/api/public/*` **only if** `publicDashboard` is enabled |
 | `viewer` | read everything except users/config, listen to audio, play recordings |
 | `dispatcher` | viewer + PTT, send messages, location requests, radio check, ACK/clear emergencies, tag recordings, edit subscriber directory |
 | `admin` | dispatcher + config, users, talkgroups, peers, system actions |
@@ -35,12 +35,25 @@ Errors: HTTP status + `{"error":"text"}`. 401 = not logged in, 403 = role too lo
    "user":{"username":"operator","role":"admin"}}
   ```
   `user` is `null` when not logged in.
-- `POST /api/setup` `{"username","password"}` → creates first admin, logs in. 409 if users exist.
+- `POST /api/setup` `{"username","password","code"}` → creates first admin, logs in. 409 if users exist. A hub asks for
+  the `code` it writes to its log at the start; `setupCode` in `/api/info` is then `true`. A wrong code gives 403.
 - A fresh device image has the login `admin`/`admin` instead (`DMR_DEFAULT_LOGIN=1`). While it is active,
   `user` in `/api/info` carries `"mustChangePassword":true` and every other endpoint answers 401.
 - `POST /api/password` `{"password"}` → replaces that default password (at least 8 characters) and signs out all
   other sessions of the account. 409 once it was changed.
 - `POST /api/login` `{"username","password"}` → `{"username","role"}`; `POST /api/logout`.
+
+## Pairing a hotspot with a hub
+
+An administrator of the hub makes a code with `POST /api/pairing`. It is valid for ten minutes and works once.
+The hotspot sends it to the hub:
+
+- `POST /api/pair` `{"code":"K7QM-4XPD","id":2620001,"callsign":"DL1ABC"}` →
+  `{"name":"My hub","address":"10.8.0.1","port":62031,"password":"..."}`. `address` is missing if the hotspot should
+  use the one it sent the request to. 403 = wrong or expired code, 429 = too many attempts.
+
+The hub adds the hotspot to `homebrew.peers` with the new password. If its ID is already listed, the old password
+stops working.
 
 ## Public dashboard
 
@@ -121,6 +134,8 @@ Command = { id:string, type:"radio_check"|"locate"|"locate_periodic"|"locate_sto
 | GET | `/api/talkgroups` | viewer | `[{id, name, slot?, monitored:boolean}]` |
 | PUT | `/api/talkgroups` | admin | replace list |
 | GET | `/api/peers` | viewer (hub) | `[{id, callsign, address, online, connectedSince, rxFreq, txFreq, slots, software, lastPing}]` |
+| GET / POST / DELETE | `/api/pairing` | admin (hub) | state of pairing, make a new code, withdraw it → `{code?, expires?, paired?:{id,name}}` |
+| POST | `/api/uplink/pair` | admin (edge) | `{"address":"hub.example.org","code":"K7QM-4XPD"}` → `{hub, uplink}`; sends the code to the hub, saves its answer and connects |
 | GET | `/api/users` / POST `/api/users` / PUT `/api/users/{name}` / DELETE `/api/users/{name}` | admin | `{username, role, password?}` |
 | GET | `/api/system` | admin | `{cpuPct, memUsedMb, memTotalMb, tempC, uptimeSec, diskFreeMb, load:[3], version}` |
 | POST | `/api/system/reboot` / `/api/system/restart` | admin | |
@@ -221,7 +236,7 @@ Hub:
 
 ```json
 {"node":{"name":"","dispatcherId":0},
- "homebrew":{"listen":":62031","password":"","peers":[{"id":0,"password":"","name":""}]},
+ "homebrew":{"listen":":62031","password":"","publicAddress":"","peers":[{"id":0,"password":"","name":""}]},
  "dispatch":{"hangTimeMs":3000,"pttTimeoutSec":120,"talkgroups":[]},
  "web":{"publicDashboard":true}}
 ```

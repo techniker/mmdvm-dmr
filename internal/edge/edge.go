@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"sixtopia.net/mmdvm-dmr/internal/mmdvm"
 	"sixtopia.net/mmdvm-dmr/internal/model"
 	"sixtopia.net/mmdvm-dmr/internal/mqtt"
+	"sixtopia.net/mmdvm-dmr/internal/pair"
 	"sixtopia.net/mmdvm-dmr/internal/sysutil"
 )
 
@@ -50,6 +52,8 @@ type Node struct {
 	wifi     *wifiManager
 	restart  func()
 	tune     autoTune // guarded by mu
+
+	pairClient *http.Client // for PairWithHub, nil = default
 }
 
 type netGate struct {
@@ -572,3 +576,27 @@ func ProvisionPath(dataDir string) string { return filepath.Join(dataDir, "provi
 
 // FileExists is a small helper for main.
 func FileExists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+// PairWithHub sends a pairing code to a hub, saves the connection settings the
+// hub answers with and connects.
+func (n *Node) PairWithHub(ctx context.Context, address, code string) (string, any, error) {
+	n.mu.Lock()
+	node := n.cfg.Node
+	n.mu.Unlock()
+	if node.DMRID == 0 {
+		return "", nil, errors.New("enter the DMR ID of this hotspot and save it first")
+	}
+	rep, err := pair.Ask(ctx, n.pairClient, address, pair.Request{Code: code, ID: node.DMRID, Callsign: node.Callsign})
+	if err != nil {
+		return "", nil, err
+	}
+	b, _ := json.Marshal(map[string]any{"uplink": map[string]any{
+		"enabled": true, "address": rep.Address, "port": rep.Port, "password": rep.Password}})
+	if _, _, err := n.PutConfig(b); err != nil {
+		return "", nil, err
+	}
+	n.log.Info("paired with hub", "hub", rep.Name, "address", rep.Address, "port", rep.Port)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return rep.Name, n.cfg.Uplink, nil
+}

@@ -25,7 +25,7 @@
             <td class="num">{p.lastPing ? `${fmtAge(p.lastPing, app.now)} ago` : '–'}</td>
           </tr>
         {:else}
-          <tr><td colspan="9" class="empty">No hotspot has connected yet. Add allowed hotspots under Settings.</td></tr>
+          <tr><td colspan="9" class="empty">No hotspot has connected yet. Pair one under Settings.</td></tr>
         {/each}
       </tbody>
     </table>

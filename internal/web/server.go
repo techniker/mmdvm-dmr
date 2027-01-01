@@ -18,6 +18,7 @@ import (
 	"sixtopia.net/mmdvm-dmr/internal/engine"
 	"sixtopia.net/mmdvm-dmr/internal/model"
 	"sixtopia.net/mmdvm-dmr/internal/mqtt"
+	"sixtopia.net/mmdvm-dmr/internal/pair"
 	"sixtopia.net/mmdvm-dmr/internal/store"
 )
 
@@ -86,6 +87,11 @@ type Server struct {
 
 	loginMu sync.Mutex // setup and first password
 	logins  loginLimit
+	// setupCode protects the creation of the first account (hub), "" = not needed.
+	setupCode string
+
+	pairing   pair.Offer
+	pairTries loginLimit
 
 	sessionCheck time.Duration // how often open WebSockets recheck their session
 }
@@ -94,7 +100,11 @@ type Server struct {
 func New(e *engine.Engine, node Node, ui fs.FS, log *slog.Logger) *Server {
 	s := &Server{e: e, st: e.Store(), node: node, ui: ui, log: log, mux: http.NewServeMux(),
 		sessionCheck: sessionCheck}
+	if node.Mode() == "hub" && s.st.UserCount() == 0 {
+		s.setupCode = pair.NewCode()
+	}
 	s.routes()
+	s.pairingRoutes()
 	return s
 }
 
@@ -607,6 +617,7 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request, _ *model.User) (an
 		"home": home,
 		"mode": s.node.Mode(), "name": s.node.Name(), "version": Version,
 		"setupRequired":   s.st.UserCount() == 0,
+		"setupCode":       s.SetupCode() != "",
 		"publicDashboard": s.node.PublicDashboard(),
 		"features":        s.node.Features(),
 		"user":            u,
@@ -624,7 +635,7 @@ func (s *Server) setCookie(w http.ResponseWriter, r *http.Request, sid string, m
 }
 
 func (s *Server) setup(w http.ResponseWriter, r *http.Request, _ *model.User) (any, error) {
-	var req struct{ Username, Password string }
+	var req struct{ Username, Password, Code string }
 	if err := decode(r, &req); err != nil {
 		return nil, err
 	}
@@ -633,9 +644,20 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request, _ *model.User) (a
 	if s.st.UserCount() > 0 {
 		return nil, errCode(409, "setup already done")
 	}
+	if s.setupCode != "" {
+		giveBack, ok := s.logins.take(clientKey(r))
+		if !ok {
+			return nil, errCode(429, "too many attempts, try again later")
+		}
+		if !pair.Equal(req.Code, s.setupCode) {
+			return nil, errCode(403, "wrong setup code; the current one is in the log of the hub")
+		}
+		giveBack()
+	}
 	if err := s.st.PutUser(req.Username, req.Password, "admin"); err != nil {
 		return nil, err
 	}
+	s.setupCode = ""
 	sid, err := s.st.NewSession(req.Username, 30*24*time.Hour)
 	if err != nil {
 		return nil, err

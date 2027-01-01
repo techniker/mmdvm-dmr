@@ -20,7 +20,7 @@ export interface Section {
   title: string;
   intro?: string;
   fields: Field[];
-  custom?: 'wifi' | 'peers' | 'profiles' | 'privacy' | 'paging' | 'mqtt';
+  custom?: 'wifi' | 'peers' | 'profiles' | 'privacy' | 'paging' | 'mqtt' | 'uplink';
   show?: (f: Features) => boolean;
 }
 
@@ -172,6 +172,7 @@ const edge: Section[] = [
     title: 'Hub uplink',
     intro: 'Connection to a central hub over the Homebrew protocol. Use it only inside the VPN tunnel.',
     show: (f) => f.uplink !== false,
+    custom: 'uplink',
     fields: [
       { key: 'enabled', label: 'Connect to hub', type: 'bool' },
       { key: 'address', label: 'Hub address', type: 'text' },
@@ -280,7 +281,8 @@ const hub: Section[] = [
     custom: 'peers',
     fields: [
       { key: 'listen', label: 'Listen address', type: 'text', hint: 'For example :62031', restart: true },
-      { key: 'password', label: 'Default password', type: 'password' },
+      { key: 'password', label: 'Default password', type: 'password', hint: 'For hotspots without a password of their own. Empty: only listed hotspots may connect.' },
+      { key: 'publicAddress', label: 'Address for hotspots', type: 'text', hint: 'What paired hotspots connect to, for example the VPN address, with :port if it differs. Empty: the address of this web page.' },
     ],
   },
   {
